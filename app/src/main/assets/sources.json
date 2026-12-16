@@ -1,0 +1,46 @@
+[
+  {
+    "id": "mundodonghua",
+    "name": "Mundo Donghua",
+    "baseUrl": "https://www.mundodonghua.com",
+    "lists": {
+      "EMISION": "/lista-donghuas-emision",
+      "FINALIZADO": "/lista-donghuas-finalizados",
+      "TODOS": "/lista-donghuas"
+    },
+    "latest": "/lista-episodios",
+    "pageParam": "page",
+    "seriesHref": "^/donghua/([^/]+)/?$",
+    "episodeHref": "^/ver/([^/]+)/(\\d+)/?$",
+    "episodeSlugGroup": 1,
+    "episodeNumGroup": 2,
+    "detailPath": "/donghua/{slug}",
+    "genreHref": "^/genero/([^/]+)/?$",
+    "genreUrl": "/genero/{n}",
+    "searchUrl": "",
+    "coverSelectors": ["meta[property=og:image]"],
+    "excludeSlugs": []
+  },
+  {
+    "id": "seriesdonghua",
+    "name": "Series Donghua",
+    "baseUrl": "https://seriesdonghua.com",
+    "lists": {
+      "EMISION": "/donghuas-en-emision",
+      "FINALIZADO": "/donghuas-finalizados",
+      "TODOS": "/todos-los-donghuas"
+    },
+    "latest": "/episodios",
+    "pageParam": "page",
+    "seriesHref": "^/([a-z0-9][a-z0-9-]*)/?$",
+    "episodeHref": "^/([a-z0-9-]+)-episodio-(\\d+)/?$",
+    "episodeSlugGroup": 1,
+    "episodeNumGroup": 2,
+    "detailPath": "/{slug}/",
+    "genreHref": "^/(accion|artes-marciales|aventura|ciencia-ficcion|comedia|comida|cultivacion|demonios|deportes|drama|ecchi|escolar|fantasia|harem|harem-inverso|historico|idols|juegos|lucha|magia|mechas|militar|misterio|mitologia|musica|psicologico|reencarnacion|romance|seinen|shojo|shonen|sobrenatural|sucesos-de-la-vida|superpoderes|suspenso|terror|vampiros|venganza|viaje-a-otro-mundo|videojuegos|zombis)/?$",
+    "genreUrl": "/{s}/",
+    "searchUrl": "",
+    "coverSelectors": ["img[src*=imagenes-serie]", "meta[property=og:image]"],
+    "excludeSlugs": ["todos-los-donghuas", "donghuas-en-emision", "donghuas-finalizados", "episodios", "politica-de-privacidad", "cookies", "auth", "app-release"]
+  }
+]
