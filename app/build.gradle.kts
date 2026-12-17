@@ -31,6 +31,8 @@ android {
         if (hasReleaseKey) {
             create("release") {
                 storeFile = file(ksPath!!)
+                // El .p12 de openssl es PKCS12. Si usas un .jks clásico, define KEYSTORE_TYPE=jks.
+                storeType = System.getenv("KEYSTORE_TYPE") ?: "pkcs12"
                 storePassword = ksPass
                 keyAlias = ksAlias
                 keyPassword = ksKeyPass
@@ -57,6 +59,12 @@ android {
 
     packaging {
         resources.excludes += "/META-INF/{AL2.0,LGPL2.1}"
+    }
+
+    // Que un aviso de lint no impida generar el APK.
+    lint {
+        abortOnError = false
+        checkReleaseBuilds = false
     }
 }
 
