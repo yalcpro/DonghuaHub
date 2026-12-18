@@ -23,6 +23,8 @@ data class Settings(
     val defaultHour: Int = 10,
     val defaultMinute: Int = 0,
     val extraBlocked: String = "",
+    val theme: String = "SYSTEM", // SYSTEM | LIGHT | DARK
+    val dynamicColor: Boolean = false,
 )
 
 @Singleton
@@ -33,6 +35,8 @@ class Prefs @Inject constructor(@ApplicationContext private val ctx: Context) {
     private val kHour = intPreferencesKey("default_hour")
     private val kMinute = intPreferencesKey("default_minute")
     private val kBlocked = stringPreferencesKey("extra_blocked")
+    private val kTheme = stringPreferencesKey("theme")
+    private val kDynamic = booleanPreferencesKey("dynamic_color")
 
     val settings: Flow<Settings> = ctx.dataStore.data.map { p ->
         Settings(
@@ -42,6 +46,8 @@ class Prefs @Inject constructor(@ApplicationContext private val ctx: Context) {
             defaultHour = p[kHour] ?: 10,
             defaultMinute = p[kMinute] ?: 0,
             extraBlocked = p[kBlocked] ?: "",
+            theme = p[kTheme] ?: "SYSTEM",
+            dynamicColor = p[kDynamic] ?: false,
         )
     }
 
@@ -52,6 +58,8 @@ class Prefs @Inject constructor(@ApplicationContext private val ctx: Context) {
     suspend fun setMaxParallel(v: Int) = ctx.dataStore.edit { it[kParallel] = v.coerceIn(1, 4) }
     suspend fun setDefaultTime(h: Int, m: Int) = ctx.dataStore.edit { it[kHour] = h; it[kMinute] = m }
     suspend fun setExtraBlocked(v: String) = ctx.dataStore.edit { it[kBlocked] = v }
+    suspend fun setTheme(v: String) = ctx.dataStore.edit { it[kTheme] = v }
+    suspend fun setDynamicColor(v: Boolean) = ctx.dataStore.edit { it[kDynamic] = v }
 
     // --- Fuentes: activar/desactivar y configuración editable ---
     private fun enKey(id: String) = booleanPreferencesKey("src_en_$id")

@@ -18,6 +18,8 @@ import cu.donghuahub.app.data.Repository
 import cu.donghuahub.app.data.SerieEntity
 import cu.donghuahub.app.data.SerieGroup
 import cu.donghuahub.app.data.Settings
+import cu.donghuahub.app.data.Norm
+import cu.donghuahub.app.data.SerieType
 import cu.donghuahub.app.data.Status
 import cu.donghuahub.app.download.DownloadManager
 import cu.donghuahub.app.source.AdBlock
@@ -51,6 +53,10 @@ class HomeViewModel @Inject constructor(private val repo: Repository) : ViewMode
     private val _state = MutableStateFlow(HomeState())
     val state = _state.asStateFlow()
 
+    /** Series que sigue el usuario (aparecen primero, en una sección expandible). */
+    val following: StateFlow<List<FollowEntity>> =
+        repo.observeFollows().stateIn(viewModelScope, SharingStarted.Lazily, emptyList())
+
     init { load() }
 
     fun load() {
@@ -68,6 +74,14 @@ class HomeViewModel @Inject constructor(private val repo: Repository) : ViewMode
     }
 }
 
+// ======================= SIGUIENDO =======================
+
+@HiltViewModel
+class FollowingViewModel @Inject constructor(repo: Repository) : ViewModel() {
+    val following: StateFlow<List<FollowEntity>> =
+        repo.observeFollows().stateIn(viewModelScope, SharingStarted.Lazily, emptyList())
+}
+
 // ======================= CATÁLOGO =======================
 
 data class CatalogUi(
@@ -76,13 +90,20 @@ data class CatalogUi(
     val errors: List<String> = emptyList(),
 )
 
+object CatalogFilter {
+    const val ALL = 0
+    const val EMISION = 1
+    const val FINALIZADO = 2
+    const val PELICULA = 3
+}
+
 @HiltViewModel
 class CatalogViewModel @Inject constructor(
     private val repo: Repository,
     private val sources: SourceRegistry,
 ) : ViewModel() {
 
-    val tab = MutableStateFlow(0) // 0 En emisión · 1 Finalizados · 2 Siguiendo
+    val filter = MutableStateFlow(CatalogFilter.ALL)
     val sourceFilter = MutableStateFlow<String?>(null)
 
     val sourceNames: StateFlow<List<Pair<String, String>>> =
@@ -91,53 +112,68 @@ class CatalogViewModel @Inject constructor(
         }
 
     private val pages = mutableMapOf<CatalogKind, Int>()
-    private val ui = MutableStateFlow<Map<CatalogKind, CatalogUi>>(emptyMap())
+    private val ended = mutableSetOf<CatalogKind>()
+    private val _ui = MutableStateFlow(CatalogUi())
+    val ui: StateFlow<CatalogUi> = _ui.asStateFlow()
 
-    private fun kindOf(t: Int) = if (t == 1) CatalogKind.FINALIZADO else CatalogKind.EMISION
-
-    val currentUi: StateFlow<CatalogUi> = combine(tab, ui) { t, m -> m[kindOf(t)] ?: CatalogUi() }
-        .stateIn(viewModelScope, SharingStarted.Eagerly, CatalogUi())
+    /** En "Todas" se cargan por fases: primero en emisión, luego finalizadas, luego películas. */
+    private fun kindsFor(f: Int): List<CatalogKind> = when (f) {
+        CatalogFilter.EMISION -> listOf(CatalogKind.EMISION)
+        CatalogFilter.FINALIZADO -> listOf(CatalogKind.FINALIZADO)
+        CatalogFilter.PELICULA -> listOf(CatalogKind.PELICULA)
+        else -> listOf(CatalogKind.EMISION, CatalogKind.FINALIZADO, CatalogKind.PELICULA)
+    }
 
     val groups: StateFlow<List<SerieGroup>> =
-        combine(repo.observeCatalog(), tab, sourceFilter) { all, t, src ->
-            val wanted = if (t == 1) Status.FINALIZADO else Status.EMISION
-            val filtered = all.filter { it.status == wanted && (src == null || it.sourceId == src) }
-            repo.group(filtered)
+        combine(repo.observeCatalog(), filter, sourceFilter) { all, f, src ->
+            val list = repo.group(all.filter { src == null || it.sourceId == src })
+            fun rank(g: SerieGroup) = when {
+                g.type == SerieType.PELICULA -> 2
+                g.status == Status.EMISION -> 0
+                g.status == Status.FINALIZADO -> 1
+                else -> 3
+            }
+            when (f) {
+                CatalogFilter.EMISION -> list.filter { rank(it) == 0 }
+                CatalogFilter.FINALIZADO -> list.filter { rank(it) == 1 }
+                CatalogFilter.PELICULA -> list.filter { rank(it) == 2 }
+                else -> list.sortedWith(compareBy<SerieGroup> { rank(it) }.thenBy { Norm.of(it.title) })
+            }
         }.stateIn(viewModelScope, SharingStarted.Lazily, emptyList())
 
-    val following: StateFlow<List<FollowEntity>> =
-        repo.observeFollows().stateIn(viewModelScope, SharingStarted.Lazily, emptyList())
-
-    fun select(t: Int) {
-        tab.value = t
-        if (t != 2 && (pages[kindOf(t)] ?: 0) == 0) loadMore()
+    fun select(f: Int) {
+        filter.value = f
+        loadMore()
     }
 
     fun loadMore() {
-        val kind = kindOf(tab.value)
-        val cur = ui.value[kind] ?: CatalogUi()
-        if (cur.loading || cur.ended) return
-        setUi(kind, cur.copy(loading = true, errors = emptyList()))
+        val kinds = kindsFor(filter.value)
+        val kind = kinds.firstOrNull { it !in ended } ?: return
+        if (_ui.value.loading) return
+        _ui.update { it.copy(loading = true, errors = emptyList()) }
         viewModelScope.launch {
             val next = (pages[kind] ?: 0) + 1
-            val before = repo.catalogCount()
             val r = repo.loadCatalogPage(kind, next)
-            val after = repo.catalogCount()
+            if (r.items == 0 && r.errors.isNotEmpty()) {
+                // Error de red/fuente: no avanzamos de página para poder reintentar.
+                _ui.value = CatalogUi(loading = false, ended = false, errors = r.errors)
+                return@launch
+            }
             pages[kind] = next
-            // Si la página no aportó series nuevas, ya no hay más (o la fuente ignora la paginación).
-            val ended = after == before && r.errors.size < 2
-            setUi(kind, CatalogUi(loading = false, ended = ended, errors = r.errors))
+            if (r.items == 0) ended += kind
+            _ui.value = CatalogUi(loading = false, ended = kinds.all { it in ended }, errors = r.errors)
         }
     }
 
     fun refresh() {
-        val kind = kindOf(tab.value)
-        pages[kind] = 0
-        setUi(kind, CatalogUi())
+        for (k in kindsFor(filter.value)) {
+            pages[k] = 0
+            ended -= k
+            repo.resetCatalog(k)
+        }
+        _ui.value = CatalogUi()
         loadMore()
     }
-
-    private fun setUi(kind: CatalogKind, v: CatalogUi) = ui.update { it + (kind to v) }
 }
 
 // ======================= BUSCADOR =======================
@@ -189,6 +225,7 @@ class DetailViewModel @Inject constructor(
 
     private val _ui = MutableStateFlow(DetailUi())
     val ui = _ui.asStateFlow()
+    /** false = Más recientes primero (predeterminado); true = Más antiguos primero. */
     val ascending = MutableStateFlow(false)
 
     val entries: StateFlow<List<SerieEntity>> =
@@ -215,7 +252,7 @@ class DetailViewModel @Inject constructor(
         }
     }
 
-    fun toggleAscending() = ascending.update { !it }
+    fun setAscending(v: Boolean) { ascending.value = v }
 
     fun download(n: Int) = viewModelScope.launch {
         val ok = repo.download(norm, n)
@@ -344,6 +381,8 @@ class SettingsViewModel @Inject constructor(
     }
 
     fun setQuality(q: Int) = viewModelScope.launch { prefs.setQuality(q) }
+    fun setTheme(t: String) = viewModelScope.launch { prefs.setTheme(t) }
+    fun setDynamicColor(v: Boolean) = viewModelScope.launch { prefs.setDynamicColor(v) }
     fun setParallel(n: Int) = viewModelScope.launch { prefs.setMaxParallel(n) }
     fun setDefaultTime(h: Int, m: Int) = viewModelScope.launch { prefs.setDefaultTime(h, m) }
 
@@ -399,4 +438,46 @@ class SettingsViewModel @Inject constructor(
     }
 
     fun consumeMessage() { _msg.value = null }
+}
+
+
+// ======================= DETECTAR MANUALMENTE (estilo 1DM) =======================
+
+data class SnifferUi(
+    val sources: List<Pair<String, String>> = emptyList(), // sourceId -> url del capítulo
+    val selected: Int = 0,
+    val media: List<String> = emptyList(),
+    val message: String? = null,
+)
+
+@HiltViewModel
+class SnifferViewModel @Inject constructor(
+    handle: SavedStateHandle,
+    private val repo: Repository,
+    val adBlock: AdBlock,
+) : ViewModel() {
+    val norm: String = handle["norm"] ?: ""
+    val number: Int = handle.get<String>("number")?.toIntOrNull() ?: handle.get<Int>("number") ?: 0
+
+    private val _ui = MutableStateFlow(SnifferUi())
+    val ui = _ui.asStateFlow()
+
+    init {
+        viewModelScope.launch {
+            adBlock.reload()
+            val urls = repo.episodeUrls(norm, number)
+            _ui.update { it.copy(sources = urls.toList()) }
+        }
+    }
+
+    fun select(i: Int) = _ui.update { it.copy(selected = i, media = emptyList()) }
+
+    fun onMedia(url: String) = _ui.update { if (url in it.media) it else it.copy(media = it.media + url) }
+
+    fun download(url: String, referer: String?) = viewModelScope.launch {
+        val ok = repo.downloadManual(norm, number, url, referer)
+        _ui.update { it.copy(message = if (ok) "Descarga en cola" else "Ya está descargándose o descargado") }
+    }
+
+    fun consumeMessage() = _ui.update { it.copy(message = null) }
 }

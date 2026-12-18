@@ -17,6 +17,8 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.ErrorOutline
+import androidx.compose.material.icons.filled.Search
+import androidx.compose.material3.IconButton
 import androidx.compose.material3.Card
 import androidx.compose.material3.CardDefaults
 import androidx.compose.material3.Icon
@@ -34,6 +36,7 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import coil.compose.AsyncImage
 import cu.donghuahub.app.data.SerieGroup
+import cu.donghuahub.app.data.SerieType
 import cu.donghuahub.app.data.Status
 
 fun formatBytes(b: Long): String = when {
@@ -51,6 +54,7 @@ fun SerieCard(
     cover: String?,
     status: String?,
     badge: String? = null,
+    movie: Boolean = false,
     onClick: () -> Unit,
 ) {
     Card(
@@ -75,7 +79,8 @@ fun SerieCard(
                     style = MaterialTheme.typography.labelLarge, color = Color.White,
                 )
             }
-            if (status == Status.EMISION) Tag("EN EMISIÓN", MaterialTheme.colorScheme.primary, Modifier.align(Alignment.TopStart))
+            if (movie) Tag("PELÍCULA", MaterialTheme.colorScheme.tertiary, Modifier.align(Alignment.TopStart))
+            else if (status == Status.EMISION) Tag("EN EMISIÓN", MaterialTheme.colorScheme.primary, Modifier.align(Alignment.TopStart))
             if (badge != null) Tag(badge, MaterialTheme.colorScheme.secondary, Modifier.align(Alignment.TopEnd))
         }
     }
@@ -94,7 +99,16 @@ fun Tag(text: String, color: Color, modifier: Modifier = Modifier) {
 
 @Composable
 fun GroupCard(g: SerieGroup, onClick: () -> Unit) =
-    SerieCard(g.title, g.cover, g.status, badge = if (g.entries.size > 1) "2 fuentes" else null, onClick = onClick)
+    SerieCard(
+        g.title, g.cover, g.status,
+        badge = if (g.entries.size > 1) "2 fuentes" else null,
+        movie = g.type == SerieType.PELICULA, onClick = onClick,
+    )
+
+/** Botón de buscar para la esquina superior derecha de cada pantalla. */
+@Composable
+fun SearchAction(onClick: () -> Unit) =
+    IconButton(onClick = onClick) { Icon(Icons.Filled.Search, "Buscar") }
 
 /** Mensajes de error claros en pantalla (sin internet, fuente caída, selector roto…). */
 @Composable

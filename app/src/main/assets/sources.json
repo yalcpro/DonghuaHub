@@ -6,6 +6,7 @@
     "lists": {
       "EMISION": "/lista-donghuas-emision",
       "FINALIZADO": "/lista-donghuas-finalizados",
+      "PELICULA": "/genero/Pel%C3%ADcula",
       "TODOS": "/lista-donghuas"
     },
     "latest": "/lista-episodios",

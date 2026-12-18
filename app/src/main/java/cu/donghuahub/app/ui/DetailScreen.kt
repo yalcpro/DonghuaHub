@@ -14,7 +14,12 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.ArrowBack
+import androidx.compose.material.icons.filled.Add
+import androidx.compose.material.icons.filled.ArrowDropDown
+import androidx.compose.material.icons.filled.Check
 import androidx.compose.material.icons.filled.CheckCircle
+import androidx.compose.material.icons.filled.Radar
+import androidx.compose.material.icons.filled.Remove
 import androidx.compose.material.icons.filled.Download
 import androidx.compose.material.icons.filled.ErrorOutline
 import androidx.compose.material.icons.filled.Lock
@@ -22,6 +27,13 @@ import androidx.compose.material.icons.filled.PlayArrow
 import androidx.compose.material.icons.filled.Refresh
 import androidx.compose.material.icons.filled.SwapVert
 import androidx.compose.material3.AlertDialog
+import androidx.compose.foundation.background
+import androidx.compose.foundation.clickable
+import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.material3.DropdownMenu
+import androidx.compose.material3.DropdownMenuItem
+import androidx.compose.material3.FilledTonalButton
+import androidx.compose.material3.FilledTonalIconButton
 import androidx.compose.material3.Card
 import androidx.compose.material3.CardDefaults
 import androidx.compose.material3.CircularProgressIndicator
@@ -68,7 +80,12 @@ import java.util.Locale
 
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
-fun DetailScreen(onBack: () -> Unit, onPlay: (String) -> Unit, vm: DetailViewModel = hiltViewModel()) {
+fun DetailScreen(
+    onBack: () -> Unit,
+    onPlay: (String) -> Unit,
+    onSniff: (String, Int) -> Unit,
+    vm: DetailViewModel = hiltViewModel(),
+) {
     val ui by vm.ui.collectAsState()
     val entries by vm.entries.collectAsState()
     val details by vm.details.collectAsState()
@@ -97,7 +114,6 @@ fun DetailScreen(onBack: () -> Unit, onPlay: (String) -> Unit, vm: DetailViewMod
                 navigationIcon = { IconButton(onClick = onBack) { Icon(Icons.AutoMirrored.Filled.ArrowBack, "Atrás") } },
                 actions = {
                     IconButton(onClick = vm::refresh) { Icon(Icons.Filled.Refresh, "Actualizar") }
-                    IconButton(onClick = vm::toggleAscending) { Icon(Icons.Filled.SwapVert, if (asc) "Ascendente" else "Descendente") }
                 },
             )
         },
@@ -144,7 +160,32 @@ fun DetailScreen(onBack: () -> Unit, onPlay: (String) -> Unit, vm: DetailViewMod
                     horizontalArrangement = Arrangement.SpaceBetween,
                 ) {
                     Text("Capítulos (${episodes.size})", style = MaterialTheme.typography.titleMedium)
-                    OutlinedButton(onClick = { showRange = true }, enabled = episodes.isNotEmpty()) { Text("Descargar rango") }
+                    OutlinedButton(onClick = { showRange = true }, enabled = episodes.isNotEmpty()) {
+                        Icon(Icons.Filled.Download, null, Modifier.size(18.dp))
+                        Text("Descargar rango", Modifier.padding(start = 6.dp))
+                    }
+                }
+            }
+            item {
+                Box(Modifier.padding(horizontal = 12.dp)) {
+                    var sortMenu by remember { mutableStateOf(false) }
+                    FilledTonalButton(onClick = { sortMenu = true }) {
+                        Icon(Icons.Filled.SwapVert, null, Modifier.size(18.dp))
+                        Text(if (asc) "Más antiguos primero" else "Más recientes primero", Modifier.padding(horizontal = 6.dp))
+                        Icon(Icons.Filled.ArrowDropDown, null)
+                    }
+                    DropdownMenu(expanded = sortMenu, onDismissRequest = { sortMenu = false }) {
+                        DropdownMenuItem(
+                            text = { Text("Más recientes primero") },
+                            leadingIcon = { if (!asc) Icon(Icons.Filled.Check, null) },
+                            onClick = { vm.setAscending(false); sortMenu = false },
+                        )
+                        DropdownMenuItem(
+                            text = { Text("Más antiguos primero") },
+                            leadingIcon = { if (asc) Icon(Icons.Filled.Check, null) },
+                            onClick = { vm.setAscending(true); sortMenu = false },
+                        )
+                    }
                 }
             }
             if (ui.loading && episodes.isEmpty()) {
@@ -164,6 +205,7 @@ fun DetailScreen(onBack: () -> Unit, onPlay: (String) -> Unit, vm: DetailViewMod
                     onDownload = { vm.download(ep.number) },
                     onPlay = { ep.download?.let { onPlay(it.id) } },
                     onToggleWatched = { vm.setWatched(ep.number, !ep.watched) },
+                    onSniff = { onSniff(vm.norm, ep.number) },
                 )
             }
         }
@@ -179,7 +221,13 @@ fun DetailScreen(onBack: () -> Unit, onPlay: (String) -> Unit, vm: DetailViewMod
 }
 
 @Composable
-private fun EpisodeRow(ep: EpisodeUi, onDownload: () -> Unit, onPlay: () -> Unit, onToggleWatched: () -> Unit) {
+private fun EpisodeRow(
+    ep: EpisodeUi,
+    onDownload: () -> Unit,
+    onPlay: () -> Unit,
+    onToggleWatched: () -> Unit,
+    onSniff: () -> Unit,
+) {
     val d = ep.download
     Column(Modifier.fillMaxWidth().padding(horizontal = 12.dp, vertical = 2.dp)) {
         Row(verticalAlignment = Alignment.CenterVertically, modifier = Modifier.fillMaxWidth()) {
@@ -215,7 +263,10 @@ private fun EpisodeRow(ep: EpisodeUi, onDownload: () -> Unit, onPlay: () -> Unit
                     }
                     IconButton(onClick = onPlay) { Icon(Icons.Filled.PlayArrow, "Reproducir") }
                 }
-                d != null && d.status == Dl.FAILED -> IconButton(onClick = onDownload) { Icon(Icons.Filled.ErrorOutline, "Reintentar", tint = MaterialTheme.colorScheme.error) }
+                d != null && d.status == Dl.FAILED -> {
+                    IconButton(onClick = onSniff) { Icon(Icons.Filled.Radar, "Detectar manualmente", tint = MaterialTheme.colorScheme.primary) }
+                    IconButton(onClick = onDownload) { Icon(Icons.Filled.Refresh, "Reintentar", tint = MaterialTheme.colorScheme.error) }
+                }
                 d != null -> CircularProgressIndicator(Modifier.padding(12.dp).size(22.dp), strokeWidth = 2.dp)
                 else -> {
                     IconButton(onClick = onToggleWatched) {
@@ -288,10 +339,20 @@ private fun FollowCard(f: FollowEntity?, onToggle: (Boolean) -> Unit, onSave: (F
                     FilterChip(f.mode == FollowMode.AUTO, { onSave(f.copy(mode = FollowMode.AUTO)) }, label = { Text("Alerta + descarga") })
                 }
                 Text("Revisar en estos días (vacío = revisión periódica cada pocas horas)", style = MaterialTheme.typography.bodySmall)
-                Row(horizontalArrangement = Arrangement.spacedBy(4.dp)) {
+                Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
                     DAY_LABELS.forEachIndexed { i, l ->
                         val on = f.daysMask and (1 shl i) != 0
-                        FilterChip(on, { onSave(f.copy(daysMask = f.daysMask xor (1 shl i))) }, label = { Text(l) })
+                        Box(
+                            Modifier.size(38.dp).clip(CircleShape)
+                                .background(if (on) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.surfaceVariant)
+                                .clickable { onSave(f.copy(daysMask = f.daysMask xor (1 shl i))) },
+                            contentAlignment = Alignment.Center,
+                        ) {
+                            Text(
+                                l, style = MaterialTheme.typography.labelLarge,
+                                color = if (on) MaterialTheme.colorScheme.onPrimary else MaterialTheme.colorScheme.onSurfaceVariant,
+                            )
+                        }
                     }
                 }
                 Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(12.dp)) {
@@ -316,8 +377,8 @@ private fun FollowCard(f: FollowEntity?, onToggle: (Boolean) -> Unit, onSave: (F
 @Composable
 private fun StepperChip(label: String, onMinus: () -> Unit, onPlus: () -> Unit) {
     Row(verticalAlignment = Alignment.CenterVertically) {
-        TextButton(onClick = onMinus) { Text("−") }
-        Text(label, style = MaterialTheme.typography.labelLarge)
-        TextButton(onClick = onPlus) { Text("+") }
+        FilledTonalIconButton(onClick = onMinus) { Icon(Icons.Filled.Remove, "Menos") }
+        Text(label, Modifier.padding(horizontal = 12.dp), style = MaterialTheme.typography.labelLarge)
+        FilledTonalIconButton(onClick = onPlus) { Icon(Icons.Filled.Add, "Más") }
     }
 }

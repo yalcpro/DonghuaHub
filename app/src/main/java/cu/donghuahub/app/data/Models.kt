@@ -4,7 +4,15 @@ import androidx.room.Entity
 import androidx.room.PrimaryKey
 import java.text.Normalizer
 
-enum class CatalogKind { EMISION, FINALIZADO, TODOS }
+enum class CatalogKind { EMISION, FINALIZADO, PELICULA, TODOS }
+
+object SerieType {
+    const val SERIE = "SERIE"
+    const val PELICULA = "PELICULA"
+
+    private val movieRe = Regex("""(?i)\b(movie|pel[ií]cula|film)\b""")
+    fun fromTitle(t: String) = if (movieRe.containsMatchIn(t)) PELICULA else SERIE
+}
 
 object Status {
     const val EMISION = "EMISION"
@@ -66,6 +74,7 @@ data class SerieEntity(
     val url: String,
     val status: String = Status.UNKNOWN,
     val updatedAt: Long = 0L,
+    val type: String = SerieType.SERIE,
 )
 
 @Entity(tableName = "details")
@@ -162,6 +171,7 @@ data class SerieGroup(
     val cover: String?,
     val status: String,
     val entries: List<SerieEntity>,
+    val type: String = SerieType.SERIE,
 )
 
 data class EpisodeUi(

@@ -18,7 +18,26 @@ import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.verticalScroll
+import androidx.compose.foundation.layout.size
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.filled.CheckCircle
+import androidx.compose.material.icons.filled.DarkMode
+import androidx.compose.material.icons.filled.Download
+import androidx.compose.material.icons.filled.Favorite
+import androidx.compose.material.icons.filled.Language
+import androidx.compose.material.icons.filled.LightMode
+import androidx.compose.material.icons.filled.Notifications
+import androidx.compose.material.icons.filled.Palette
+import androidx.compose.material.icons.filled.PhoneAndroid
+import androidx.compose.material.icons.filled.Security
+import androidx.compose.material.icons.filled.Shield
+import androidx.compose.material.icons.filled.Warning
 import androidx.compose.material3.AlertDialog
+import androidx.compose.material3.Icon
+import androidx.compose.material3.SegmentedButton
+import androidx.compose.material3.SegmentedButtonDefaults
+import androidx.compose.material3.SingleChoiceSegmentedButtonRow
+import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.material3.Card
 import androidx.compose.material3.CardDefaults
 import androidx.compose.material3.ExperimentalMaterial3Api
@@ -88,8 +107,33 @@ fun SettingsScreen(vm: SettingsViewModel = hiltViewModel()) {
     Scaffold(topBar = { TopAppBar(title = { Text("Ajustes") }) }, snackbarHost = { SnackbarHost(snack) }) { pad ->
         Column(Modifier.padding(pad).fillMaxSize().verticalScroll(rememberScrollState()).padding(12.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
 
+            // ---- Apariencia ----
+            SectionCard("Apariencia", Icons.Filled.Palette) {
+                val modes = listOf(ThemeMode.SYSTEM to "Sistema", ThemeMode.LIGHT to "Claro", ThemeMode.DARK to "Oscuro")
+                val icons = listOf(Icons.Filled.PhoneAndroid, Icons.Filled.LightMode, Icons.Filled.DarkMode)
+                SingleChoiceSegmentedButtonRow(Modifier.fillMaxWidth()) {
+                    modes.forEachIndexed { i, (m, label) ->
+                        SegmentedButton(
+                            selected = s.theme == m,
+                            onClick = { vm.setTheme(m) },
+                            shape = SegmentedButtonDefaults.itemShape(i, modes.size),
+                            icon = { Icon(icons[i], null, Modifier.size(18.dp)) },
+                        ) { Text(label) }
+                    }
+                }
+                if (Build.VERSION.SDK_INT >= 31) {
+                    Row(verticalAlignment = Alignment.CenterVertically) {
+                        Column(Modifier.weight(1f)) {
+                            Text("Colores del sistema (Material You)")
+                            Text("Usa los colores de tu fondo de pantalla", style = MaterialTheme.typography.bodySmall)
+                        }
+                        Switch(s.dynamicColor, vm::setDynamicColor)
+                    }
+                }
+            }
+
             // ---- Asistente de permisos ----
-            SectionCard("Asistente de permisos") {
+            SectionCard("Asistente de permisos", Icons.Filled.Security) {
                 Text(
                     "Para que las alertas lleguen a la hora exacta y las descargas automáticas funcionen con la pantalla apagada:",
                     style = MaterialTheme.typography.bodySmall,
@@ -116,7 +160,7 @@ fun SettingsScreen(vm: SettingsViewModel = hiltViewModel()) {
             }
 
             // ---- Descargas ----
-            SectionCard("Descargas") {
+            SectionCard("Descargas", Icons.Filled.Download) {
                 Row(verticalAlignment = Alignment.CenterVertically) {
                     Column(Modifier.weight(1f)) {
                         Text("Descargar solo con WiFi")
@@ -138,7 +182,7 @@ fun SettingsScreen(vm: SettingsViewModel = hiltViewModel()) {
             }
 
             // ---- Revisión ----
-            SectionCard("Alertas") {
+            SectionCard("Alertas", Icons.Filled.Notifications) {
                 OutlinedButton(onClick = { showTimePicker(ctx, s.defaultHour, s.defaultMinute) { h, m -> vm.setDefaultTime(h, m) } }) {
                     Text("Hora de revisión por defecto: ${two(s.defaultHour)}:${two(s.defaultMinute)}")
                 }
@@ -146,7 +190,7 @@ fun SettingsScreen(vm: SettingsViewModel = hiltViewModel()) {
             }
 
             // ---- Fuentes ----
-            SectionCard("Fuentes") {
+            SectionCard("Fuentes", Icons.Filled.Language) {
                 sources.forEach { src ->
                     Row(verticalAlignment = Alignment.CenterVertically) {
                         Column(Modifier.weight(1f)) {
@@ -162,7 +206,7 @@ fun SettingsScreen(vm: SettingsViewModel = hiltViewModel()) {
             }
 
             // ---- Bloqueo ----
-            SectionCard("Bloqueo de anuncios") {
+            SectionCard("Bloqueo de anuncios", Icons.Filled.Shield) {
                 Text(
                     "El navegador oculto que busca el video bloquea anuncios, pop-ups y redirecciones. Puedes añadir dominios extra.",
                     style = MaterialTheme.typography.bodySmall,
@@ -171,7 +215,7 @@ fun SettingsScreen(vm: SettingsViewModel = hiltViewModel()) {
             }
 
             // ---- Siguiendo ----
-            SectionCard("Lista \"Siguiendo\"") {
+            SectionCard("Lista \"Siguiendo\"", Icons.Filled.Favorite) {
                 Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                     OutlinedButton(onClick = { exportLauncher.launch("donghuahub-siguiendo.json") }) { Text("Exportar") }
                     OutlinedButton(onClick = { importLauncher.launch(arrayOf("application/json", "text/*", "*/*")) }) { Text("Importar") }
@@ -219,10 +263,16 @@ fun SettingsScreen(vm: SettingsViewModel = hiltViewModel()) {
 }
 
 @Composable
-private fun SectionCard(title: String, content: @Composable () -> Unit) {
-    Card(colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface)) {
-        Column(Modifier.padding(14.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
-            Text(title, style = MaterialTheme.typography.titleMedium, color = MaterialTheme.colorScheme.primary)
+private fun SectionCard(title: String, icon: ImageVector? = null, content: @Composable () -> Unit) {
+    Card(
+        Modifier.fillMaxWidth(),
+        colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.45f)),
+    ) {
+        Column(Modifier.fillMaxWidth().padding(16.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
+            Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                if (icon != null) Icon(icon, null, tint = MaterialTheme.colorScheme.primary)
+                Text(title, style = MaterialTheme.typography.titleMedium, color = MaterialTheme.colorScheme.primary)
+            }
             content()
         }
     }
@@ -231,7 +281,12 @@ private fun SectionCard(title: String, content: @Composable () -> Unit) {
 @Composable
 private fun PermRow(label: String, ok: Boolean, onFix: () -> Unit) {
     Row(verticalAlignment = Alignment.CenterVertically) {
-        Text((if (ok) "✅ " else "⚠️ ") + label, Modifier.weight(1f))
+        Icon(
+            if (ok) Icons.Filled.CheckCircle else Icons.Filled.Warning, null,
+            tint = if (ok) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.error,
+            modifier = Modifier.padding(end = 10.dp),
+        )
+        Text(label, Modifier.weight(1f))
         if (!ok) OutlinedButton(onClick = onFix) { Text("Conceder") }
     }
 }

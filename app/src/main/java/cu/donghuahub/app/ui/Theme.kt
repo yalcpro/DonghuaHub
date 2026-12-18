@@ -1,11 +1,15 @@
 package cu.donghuahub.app.ui
 
+import android.os.Build
 import androidx.compose.foundation.isSystemInDarkTheme
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.darkColorScheme
+import androidx.compose.material3.dynamicDarkColorScheme
+import androidx.compose.material3.dynamicLightColorScheme
 import androidx.compose.material3.lightColorScheme
 import androidx.compose.runtime.Composable
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.platform.LocalContext
 
 private val Dark = darkColorScheme(
     primary = Color(0xFFFF8A3D),
@@ -27,11 +31,40 @@ private val Dark = darkColorScheme(
 
 private val Light = lightColorScheme(
     primary = Color(0xFFB34700),
+    onPrimary = Color(0xFFFFFFFF),
+    primaryContainer = Color(0xFFFFDCC2),
+    onPrimaryContainer = Color(0xFF3A1A00),
     secondary = Color(0xFF5B45B5),
+    onSecondary = Color(0xFFFFFFFF),
+    secondaryContainer = Color(0xFFE5DEFF),
+    onSecondaryContainer = Color(0xFF1F1147),
+    background = Color(0xFFFFFBFF),
+    onBackground = Color(0xFF1D1A22),
+    surface = Color(0xFFFFFBFF),
+    onSurface = Color(0xFF1D1A22),
+    surfaceVariant = Color(0xFFE8E0EB),
+    onSurfaceVariant = Color(0xFF4A454E),
 )
 
-/** Tema oscuro por defecto (como pide el diseño); el claro solo si se activa en el código. */
+object ThemeMode {
+    const val SYSTEM = "SYSTEM"
+    const val LIGHT = "LIGHT"
+    const val DARK = "DARK"
+}
+
+/** Tema: "SYSTEM" | "LIGHT" | "DARK" y, en Android 12+, colores dinámicos (Material You). */
 @Composable
-fun DonghuaTheme(dark: Boolean = true, content: @Composable () -> Unit) {
-    MaterialTheme(colorScheme = if (dark) Dark else Light, content = content)
+fun DonghuaTheme(mode: String = ThemeMode.SYSTEM, dynamic: Boolean = false, content: @Composable () -> Unit) {
+    val dark = when (mode) {
+        ThemeMode.LIGHT -> false
+        ThemeMode.DARK -> true
+        else -> isSystemInDarkTheme()
+    }
+    val ctx = LocalContext.current
+    val scheme = when {
+        dynamic && Build.VERSION.SDK_INT >= 31 -> if (dark) dynamicDarkColorScheme(ctx) else dynamicLightColorScheme(ctx)
+        dark -> Dark
+        else -> Light
+    }
+    MaterialTheme(colorScheme = scheme, content = content)
 }

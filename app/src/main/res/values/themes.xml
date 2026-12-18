@@ -1,8 +1,6 @@
 <?xml version="1.0" encoding="utf-8"?>
 <resources>
-    <style name="Theme.DonghuaHub" parent="android:Theme.Material.NoActionBar">
-        <item name="android:windowBackground">#0F0B1A</item>
-        <item name="android:statusBarColor">#0F0B1A</item>
-        <item name="android:navigationBarColor">#0F0B1A</item>
+    <style name="Theme.DonghuaHub" parent="android:Theme.Material.Light.NoActionBar">
+        <item name="android:windowBackground">#FFFBFF</item>
     </style>
 </resources>

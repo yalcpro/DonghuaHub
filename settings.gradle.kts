@@ -1,12 +1,4 @@
 pluginManagement {
-    resolutionStrategy {
-        eachPlugin {
-            // KSP: usar el artefacto real, sin pasar por el marcador del plugin
-            if (requested.id.id == "com.google.devtools.ksp") {
-                useModule("com.google.devtools.ksp:symbol-processing-gradle-plugin:${requested.version}")
-            }
-        }
-    }
     repositories {
         google()
         mavenCentral()

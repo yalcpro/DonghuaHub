@@ -35,10 +35,16 @@ class Repository @Inject constructor(
         list.groupBy { it.norm }.map { (norm, entries) ->
             val best = entries.firstOrNull { it.cover != null } ?: entries.first()
             val status = entries.map { it.status }.firstOrNull { it != Status.UNKNOWN } ?: Status.UNKNOWN
-            SerieGroup(norm, best.title, best.cover, status, entries)
-        }.sortedBy { it.title.lowercase() }
+            val type = if (entries.any { it.type == SerieType.PELICULA }) SerieType.PELICULA else SerieType.SERIE
+            SerieGroup(norm, best.title, best.cover, status, entries, type)
+        }.sortedBy { Norm.of(it.title) }
 
     /** Carga una página del catálogo en todas las fuentes activas (en paralelo) y la guarda en caché. */
+    private val seenKeys = HashMap<CatalogKind, MutableSet<String>>()
+
+    /** Olvida lo recorrido de una lista para volver a empezar (al refrescar). */
+    fun resetCatalog(kind: CatalogKind) { seenKeys.remove(kind) }
+
     suspend fun loadCatalogPage(kind: CatalogKind, page: Int): Loaded<Int> = coroutineScope {
         val srcs = sources.enabled()
         val results = srcs.map { s -> async { s to runCatching { s.listPage(kind, page) } } }.map { it.await() }
@@ -46,25 +52,34 @@ class Repository @Inject constructor(
         val errors = mutableListOf<String>()
         for ((s, r) in results) {
             r.onSuccess { list ->
+                val seen = seenKeys.getOrPut(kind) { HashSet() }
+                val fresh = list.count { seen.add("${s.id}:${it.slug}") }
                 if (list.isNotEmpty()) {
                     val status = when (kind) {
                         CatalogKind.EMISION -> Status.EMISION
                         CatalogKind.FINALIZADO -> Status.FINALIZADO
-                        CatalogKind.TODOS -> Status.UNKNOWN
+                        CatalogKind.PELICULA, CatalogKind.TODOS -> Status.UNKNOWN
                     }
                     val now = System.currentTimeMillis()
-                    val ents = list.map { it.toEntity(s.id, status, now) }
-                    if (kind == CatalogKind.TODOS) serieDao.insertIgnore(ents) else serieDao.upsert(ents)
-                    added += list.size
+                    val movies = serieDao.movieKeys().toHashSet()
+                    val ents = list.map {
+                        val forced = if (kind == CatalogKind.PELICULA || "${s.id}:${it.slug}" in movies) SerieType.PELICULA else null
+                        it.toEntity(s.id, status, now, forced)
+                    }
+                    // Las películas no pisan el estado ya conocido (emisión/finalizado).
+                    if (kind == CatalogKind.TODOS || kind == CatalogKind.PELICULA) serieDao.insertIgnore(ents) else serieDao.upsert(ents)
+                    if (kind == CatalogKind.PELICULA) serieDao.markMovies(ents.map { it.key })
+                    added += fresh
                 }
             }.onFailure { errors += "${s.name}: ${it.message ?: "error"}" }
         }
         Loaded(added, errors)
     }
 
-    private fun ParsedSerie.toEntity(sourceId: String, status: String, now: Long) = SerieEntity(
+    private fun ParsedSerie.toEntity(sourceId: String, status: String, now: Long, type: String? = null) = SerieEntity(
         key = "$sourceId:$slug", sourceId = sourceId, slug = slug, title = title,
         norm = Norm.of(title), cover = cover, url = url, status = status, updatedAt = now,
+        type = type ?: SerieType.fromTitle(title),
     )
 
     // ---------- Buscador ----------
@@ -197,6 +212,22 @@ class Repository @Inject constructor(
         val title = entries.firstOrNull()?.title ?: Norm.prettySlug(norm)
         val cover = entries.firstNotNullOfOrNull { it.cover }
         return downloads.enqueue(norm, title, cover, number, eps.associate { it.sourceId to it.url })
+    }
+
+    /** URLs de la página del capítulo en cada fuente: sourceId -> url. */
+    suspend fun episodeUrls(norm: String, number: Int): Map<String, String> =
+        episodeDao.byNorm(norm).filter { it.number == number && !it.limited }.associate { it.sourceId to it.url }
+
+    /** Descarga con un enlace de media detectado manualmente (sniffer). */
+    suspend fun downloadManual(norm: String, number: Int, mediaUrl: String, referer: String?): Boolean {
+        val entries = serieDao.byNorm(norm)
+        val title = entries.firstOrNull()?.title ?: Norm.prettySlug(norm)
+        val cover = entries.firstNotNullOfOrNull { it.cover }
+        val urls = LinkedHashMap<String, String>()
+        urls["_media"] = mediaUrl
+        if (referer != null) urls["_ref"] = referer
+        urls.putAll(episodeUrls(norm, number))
+        return downloads.enqueue(norm, title, cover, number, urls)
     }
 
     suspend fun downloadRange(norm: String, from: Int, to: Int): Int {

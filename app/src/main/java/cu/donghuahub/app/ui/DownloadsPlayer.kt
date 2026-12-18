@@ -22,6 +22,7 @@ import androidx.compose.material.icons.filled.Close
 import androidx.compose.material.icons.filled.Delete
 import androidx.compose.material.icons.filled.Pause
 import androidx.compose.material.icons.filled.PlayArrow
+import androidx.compose.material.icons.filled.Radar
 import androidx.compose.material.icons.filled.Refresh
 import androidx.compose.material.icons.filled.Speed
 import androidx.compose.material3.Card
@@ -69,10 +70,15 @@ import kotlinx.coroutines.delay
 
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
-fun DownloadsScreen(onPlay: (String) -> Unit, vm: DownloadsViewModel = hiltViewModel()) {
+fun DownloadsScreen(
+    onPlay: (String) -> Unit,
+    onSearch: () -> Unit,
+    onSniff: (String, Int) -> Unit,
+    vm: DownloadsViewModel = hiltViewModel(),
+) {
     val items by vm.items.collectAsState()
     val used by vm.usedBytes.collectAsState()
-    Scaffold(topBar = { TopAppBar(title = { Text("Descargas") }) }) { pad ->
+    Scaffold(topBar = { TopAppBar(title = { Text("Descargas") }, actions = { SearchAction(onSearch) }) }) { pad ->
         Column(Modifier.padding(pad).fillMaxSize()) {
             Text(
                 "Espacio usado: ${formatBytes(used)}",
@@ -83,7 +89,7 @@ fun DownloadsScreen(onPlay: (String) -> Unit, vm: DownloadsViewModel = hiltViewM
                 EmptyState("No hay descargas.\nElige una serie y toca el icono de descarga en un capítulo.")
             } else {
                 LazyColumn(contentPadding = PaddingValues(12.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                    items(items, key = { it.id }) { d -> DownloadCard(d, vm, onPlay) }
+                    items(items, key = { it.id }) { d -> DownloadCard(d, vm, onPlay, onSniff) }
                 }
             }
         }
@@ -91,7 +97,7 @@ fun DownloadsScreen(onPlay: (String) -> Unit, vm: DownloadsViewModel = hiltViewM
 }
 
 @Composable
-private fun DownloadCard(d: DownloadEntity, vm: DownloadsViewModel, onPlay: (String) -> Unit) {
+private fun DownloadCard(d: DownloadEntity, vm: DownloadsViewModel, onPlay: (String) -> Unit, onSniff: (String, Int) -> Unit) {
     Card(colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface)) {
         Row(Modifier.padding(10.dp), verticalAlignment = Alignment.CenterVertically) {
             AsyncImage(
@@ -124,6 +130,7 @@ private fun DownloadCard(d: DownloadEntity, vm: DownloadsViewModel, onPlay: (Str
                     IconButton(onClick = { vm.deleteFile(d.id) }) { Icon(Icons.Filled.Delete, "Borrar archivo") }
                 }
                 Dl.FAILED -> {
+                    IconButton(onClick = { onSniff(d.norm, d.number) }) { Icon(Icons.Filled.Radar, "Detectar manualmente", tint = MaterialTheme.colorScheme.primary) }
                     IconButton(onClick = { vm.retry(d.id) }) { Icon(Icons.Filled.Refresh, "Reintentar") }
                     IconButton(onClick = { vm.cancel(d.id) }) { Icon(Icons.Filled.Close, "Quitar") }
                 }

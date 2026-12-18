@@ -23,6 +23,7 @@ object AppModule {
     @Singleton
     fun db(@ApplicationContext ctx: Context): AppDatabase =
         Room.databaseBuilder(ctx, AppDatabase::class.java, "donghuahub.db")
+            .addMigrations(cu.donghuahub.app.data.MIGRATION_1_2)
             .fallbackToDestructiveMigration()
             .build()
 

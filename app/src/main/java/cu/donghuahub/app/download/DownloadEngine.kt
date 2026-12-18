@@ -55,17 +55,12 @@ class DownloadEngine @Inject constructor(
         val name = "${Storage.safe(e.serieTitle)} - Ep ${"%03d".format(e.number)}"
         var lastErr: Throwable? = null
 
-        for (src in urls.keys().asSequence().toList()) {
-            val epUrl = urls.getString(src)
-            setStatus(Dl.RESOLVING)
-            val cands = try {
-                resolver.resolve(epUrl, quality)
-            } catch (ex: CancellationException) {
-                throw ex
-            } catch (ex: Exception) {
-                lastErr = ex
-                emptyList()
-            }
+        // Enlace detectado manualmente (sniffer): se prueba primero, sin resolver.
+        val manual = urls.optString("_media").takeIf { it.isNotBlank() }
+        val manualRef = urls.optString("_ref").takeIf { it.isNotBlank() }
+        val sources = urls.keys().asSequence().filter { !it.startsWith("_") }.toList()
+
+        suspend fun tryCandidates(cands: List<MediaCandidate>): String? {
             for (c in cands) {
                 try {
                     setStatus(Dl.DOWNLOADING)
@@ -94,9 +89,30 @@ class DownloadEngine @Inject constructor(
                     lastErr = ex
                 }
             }
+            return null
+        }
+
+        if (manual != null) {
+            val c = MediaCandidate(manual, manual.contains(".m3u8", true), null, "manual", manualRef)
+            tryCandidates(listOf(c))?.let { return it }
+        }
+
+        for (src in sources) {
+            val epUrl = urls.getString(src)
+            setStatus(Dl.RESOLVING)
+            val cands = try {
+                resolver.resolve(epUrl, quality)
+            } catch (ex: CancellationException) {
+                throw ex
+            } catch (ex: Exception) {
+                lastErr = ex
+                emptyList()
+            }
+            tryCandidates(cands)?.let { return it }
         }
         throw SourceException(
-            "No se pudo obtener el video" + (lastErr?.message?.let { ": $it" } ?: " (ningún servidor respondió)"),
+            "No se encontró el video automáticamente" + (lastErr?.message?.let { " ($it)" } ?: "") +
+                ". Usa «Detectar manualmente» en el capítulo.",
             lastErr,
         )
     }

@@ -8,32 +8,36 @@ Cada `push` a `main` compila un APK **firmado** y lo publica como artifact y com
 
 ### 1. Crear la keystore (una sola vez, guárdala bien)
 
-```bash
-keytool -genkeypair -v -keystore donghuahub.jks -alias donghuahub \
-  -keyalg RSA -keysize 2048 -validity 36500
-```
-
-Anota las contraseñas que elijas. **Si pierdes esta keystore no podrás actualizar la app encima de la anterior.**
-
-### 2. Convertirla a base64
+Sin Java (por ejemplo en Termux), solo con openssl:
 
 ```bash
-base64 -w0 donghuahub.jks > donghuahub.jks.b64     # Linux
-base64 -i donghuahub.jks | tr -d '\n' > donghuahub.jks.b64   # macOS
+read -s -p "Contraseña: " PASS; echo
+openssl req -x509 -newkey rsa:4096 -sha256 -days 36500 -nodes \
+  -keyout key.pem -out cert.pem -subj "/CN=DonghuaHub/O=cu.donghuahub.app/C=CU"
+openssl pkcs12 -export -inkey key.pem -in cert.pem \
+  -name donghuahub -out donghuahub-release.p12 -passout pass:"$PASS"
+rm key.pem cert.pem
+
+echo "KEYSTORE_BASE64:"; base64 -w0 donghuahub-release.p12; echo
 ```
 
-### 3. Cargar los secrets en GitHub
+Guarda `donghuahub-release.p12` y la contraseña. **Si pierdes esta keystore no podrás actualizar la app encima de la anterior.**
+
+> En un PKCS12 la contraseña de la clave es la misma que la de la keystore, así que `KEYSTORE_PASSWORD` y `KEY_PASSWORD` llevan el mismo valor, y `KEY_ALIAS` es el de `-name` (`donghuahub`).
+> Con un `.jks` creado con `keytool`, añade además la variable `KEYSTORE_TYPE=jks` en el workflow.
+
+### 2. Cargar los secrets en GitHub
 
 Repositorio → Settings → Secrets and variables → Actions → New repository secret:
 
 | Secret | Valor |
 |---|---|
-| `KEYSTORE_BASE64` | contenido de `donghuahub.jks.b64` |
-| `KEYSTORE_PASSWORD` | contraseña de la keystore |
+| `KEYSTORE_BASE64` | la línea que imprime el último comando (base64 completo) |
+| `KEYSTORE_PASSWORD` | la contraseña que escribiste |
 | `KEY_ALIAS` | `donghuahub` |
-| `KEY_PASSWORD` | contraseña de la clave |
+| `KEY_PASSWORD` | la misma contraseña |
 
-### 4. Subir el proyecto
+### 3. Subir el proyecto
 
 ```bash
 git init && git add . && git commit -m "DonghuaHub"
@@ -59,3 +63,12 @@ El APK aparece en **Actions → Build APK → Artifacts** y en **Releases**.
 - Los capítulos "Limitados" (Patreon) se muestran con candado y no se descargan.
 - Falta el filtro por género en el catálogo.
 - Descarga automática desde una alarma: Android 12+ puede impedir iniciar el servicio en primer plano desde segundo plano. En ese caso la descarga sigue en la app, pero sin notificación de progreso y con riesgo de que el sistema la detenga; si pasa, se reanuda al abrir la app.
+
+## Novedades (v1.1)
+- Catálogo: filtros Todas / En emisión / Finalizadas / Películas (Todas: emisión A–Z, finalizadas A–Z, películas A–Z).
+- Botón de buscar arriba a la derecha en Inicio, Catálogo, Siguiendo y Descargas.
+- Inicio: sección expandible "Siguiendo" al principio. Nueva pestaña "Siguiendo".
+- Capítulos: ordenar por "Más recientes primero" (por defecto) o "Más antiguos primero".
+- Diseño: iconos Material 3, tema Sistema/Claro/Oscuro y colores dinámicos (Material You).
+- Descargas estilo 1DM: WebView oculto que elige servidor (Dailymotion → OK.ru → Rumble → VOE), pulsa play e intercepta .m3u8/.mp4; y "Detectar manualmente" (icono radar) si falla.
+- Base de datos v2 con migración (no se pierden seguidas ni descargas).

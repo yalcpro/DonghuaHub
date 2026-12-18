@@ -157,7 +157,9 @@ abstract class BaseSource(protected val cfg: SourceConfig, protected val http: H
     }
 
     override suspend fun listPage(kind: CatalogKind, page: Int): List<ParsedSerie> {
-        val path = cfg.lists[kind.name] ?: throw SourceException("${cfg.name}: sin lista para $kind")
+        val path = cfg.lists[kind.name]
+            ?: if (kind == CatalogKind.PELICULA) return emptyList() // lista de películas opcional
+            else throw SourceException("${cfg.name}: sin lista para $kind")
         return parseSeries(http.getDoc(pagedUrl(cfg.baseUrl + path, page)))
     }
 

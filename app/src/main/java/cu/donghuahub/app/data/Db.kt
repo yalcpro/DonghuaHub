@@ -34,6 +34,15 @@ interface SerieDao {
 
     @Query("SELECT COUNT(*) FROM series")
     suspend fun count(): Int
+
+    @Query("SELECT `key` FROM series WHERE type = 'PELICULA'")
+    suspend fun movieKeys(): List<String>
+
+    @Query("UPDATE series SET type = 'PELICULA' WHERE `key` IN (:keys)")
+    suspend fun markMoviesChunk(keys: List<String>)
+
+    @androidx.room.Transaction
+    suspend fun markMovies(keys: List<String>) = keys.chunked(500).forEach { markMoviesChunk(it) }
 }
 
 @Dao
@@ -146,7 +155,7 @@ interface WatchedDao {
         SerieEntity::class, DetailEntity::class, EpisodeEntity::class,
         DownloadEntity::class, FollowEntity::class, WatchedEntity::class,
     ],
-    version = 1,
+    version = 2,
     exportSchema = false,
 )
 abstract class AppDatabase : RoomDatabase() {
@@ -156,4 +165,10 @@ abstract class AppDatabase : RoomDatabase() {
     abstract fun downloadDao(): DownloadDao
     abstract fun followDao(): FollowDao
     abstract fun watchedDao(): WatchedDao
+}
+
+val MIGRATION_1_2 = object : androidx.room.migration.Migration(1, 2) {
+    override fun migrate(db: androidx.sqlite.db.SupportSQLiteDatabase) {
+        db.execSQL("ALTER TABLE series ADD COLUMN type TEXT NOT NULL DEFAULT 'SERIE'")
+    }
 }

@@ -16,6 +16,7 @@ data class MediaCandidate(
     val height: Int?,
     val server: String,
     val referer: String?,
+    val priority: Int = 0,
 )
 
 /**
@@ -44,27 +45,32 @@ class VideoResolver @Inject constructor(
         val found = LinkedHashMap<String, MediaCandidate>()
         fun add(list: List<MediaCandidate>) = list.forEach { found.putIfAbsent(it.url, it) }
 
-        // 1) HTML directo
+        // 1) HTML directo: media suelto, IDs de Dailymotion/OK.ru y embeds
         val html = runCatching { http.getString(episodeUrl) }.getOrDefault("")
         if (html.isNotBlank()) {
-            add(directMedia(html, "página", episodeUrl))
-            for (embed in findEmbeds(html, episodeUrl)) add(extractSafe(embed, episodeUrl))
+            add(directMedia(html, "página", episodeUrl).map { it.copy(priority = 1) })
+            val clean = html.replace("\\/", "/").replace("&amp;", "&")
+            val ids = LinkedHashSet<String>()
+            Regex("""dailymotion\.com/(?:embed/)?video/([a-zA-Z0-9]+)""").findAll(clean).forEach { ids += it.groupValues[1] }
+            Regex("""dai\.ly/([a-zA-Z0-9]+)""").findAll(clean).forEach { ids += it.groupValues[1] }
+            for (id in ids.take(2)) add(extractSafe("https://www.dailymotion.com/embed/video/$id", episodeUrl))
+            Regex("""ok\.ru/videoembed/(\d+)""").findAll(clean).map { it.groupValues[1] }.distinct().take(2)
+                .forEach { add(extractSafe("https://ok.ru/videoembed/$it", episodeUrl)) }
+            if (found.isEmpty()) for (embed in findEmbeds(html, episodeUrl)) add(extractSafe(embed, episodeUrl))
         }
         if (found.isNotEmpty()) return rank(found.values.toList(), preferredHeight)
 
-        // 2) WebView oculto sobre la página del capítulo
-        val cap = runCatching { web.capture(episodeUrl) }.getOrNull()
+        // 2) Modo 1DM: WebView oculto elige servidor, pulsa play y captura la red
+        val cap = runCatching { web.capture(episodeUrl, preferServers = listOf("dailymotion", "ok.ru", "rumble")) }.getOrNull()
         if (cap != null) {
-            add(cap.media.map { candidate(it, "webview", episodeUrl) })
-            if (found.isEmpty()) {
-                for (iframe in cap.iframes) add(extractSafe(iframe, episodeUrl))
-            }
+            for (iframe in cap.iframes) add(extractSafe(iframe, episodeUrl))
+            add(cap.media.map { candidate(it, "webview", episodeUrl).copy(priority = 2) })
             // 3) Cargar cada iframe en el WebView (el reproductor suele necesitar JS)
             if (found.isEmpty()) {
                 for (iframe in cap.iframes.take(4)) {
-                    val c2 = runCatching { web.capture(iframe, referer = episodeUrl, timeoutMs = 20_000) }.getOrNull()
+                    val c2 = runCatching { web.capture(iframe, referer = episodeUrl, timeoutMs = 25_000) }.getOrNull()
                         ?: continue
-                    add(c2.media.map { candidate(it, "webview-embed", iframe) })
+                    add(c2.media.map { candidate(it, "webview-embed", iframe).copy(priority = 2) })
                     if (found.isNotEmpty()) break
                 }
             }
@@ -72,13 +78,16 @@ class VideoResolver @Inject constructor(
         return rank(found.values.toList(), preferredHeight)
     }
 
-    // Progresivos (mp4) cercanos a la calidad pedida primero, HLS después.
+    // Extractores (API) primero; luego sniffer: HLS maestro, resto de HLS, mp4. Cercanía a la calidad pedida.
     private fun rank(list: List<MediaCandidate>, pref: Int): List<MediaCandidate> =
         list.sortedWith(
-            compareBy<MediaCandidate> { it.isHls }.thenBy { c ->
-                val h = c.height ?: pref
-                if (h <= pref) pref - h else (h - pref) + 10_000
-            },
+            compareBy<MediaCandidate> { it.priority }
+                .thenBy { if (it.isHls) 1 else 0 }
+                .thenBy { c -> if (c.isHls && (c.url.contains("/manifest/") || c.height == null)) 0 else 1 }
+                .thenBy { c ->
+                    val h = c.height ?: pref
+                    if (h <= pref) pref - h else (h - pref) + 10_000
+                },
         )
 
     private fun candidate(url: String, server: String, referer: String?): MediaCandidate =
@@ -90,9 +99,11 @@ class VideoResolver @Inject constructor(
             referer = referer,
         )
 
-    private fun heightFromUrl(url: String): Int? =
-        Regex("""(?:^|[/_.-])(2160|1440|1080|720|480|360|240)p?(?:[/_.\-?]|$)""").find(url)
+    private fun heightFromUrl(url: String): Int? {
+        Regex("""(\d{3,4})x(\d{3,4})""").find(url)?.let { return it.groupValues[2].toIntOrNull() }
+        return Regex("""(?:^|[/_.-])(2160|1440|1080|720|480|360|240)p?(?:[/_.\-?]|$)""").find(url)
             ?.groupValues?.get(1)?.toIntOrNull()
+    }
 
     private fun directMedia(text: String, server: String, referer: String): List<MediaCandidate> {
         val clean = text.replace("\\/", "/").replace("&amp;", "&")
@@ -159,10 +170,11 @@ class VideoResolver @Inject constructor(
     private suspend fun dailymotion(url: String, referer: String): List<MediaCandidate> {
         val id = Regex("""(?:video/|video=|dai\.ly/)([a-zA-Z0-9]+)""").find(url)?.groupValues?.get(1)
             ?: return emptyList()
+        val enc = java.net.URLEncoder.encode(referer, "UTF-8")
         val json = JSONObject(
             http.getString(
-                "https://www.dailymotion.com/player/metadata/video/$id",
-                referer = url,
+                "https://www.dailymotion.com/player/metadata/video/$id?embedder=$enc&app=com.dailymotion.neon",
+                referer = referer,
                 allowWebFallback = false,
             ),
         )
