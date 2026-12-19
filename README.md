@@ -80,3 +80,7 @@ El APK aparece en **Actions → Build APK → Artifacts** y en **Releases**.
 - Carpeta de descarga configurable (por defecto Download/DonghuaHub) y carpeta por serie.
 - "Avisar de nuevos capítulos": revisa a las 9:00 p. m. los días en que salieron los 3 últimos capítulos; reintenta cada 30 min durante 2 h; la notificación lleva al capítulo.
 - Añadir fuentes personalizadas (con advertencia).
+
+## v1.2.1
+- Descarga automática: se descartan videos de menos de 15 minutos (avances/anuncios); se prueba el siguiente enlace hasta encontrar uno mayor.
+- Cada capítulo tiene dos botones: Descargar (automático, todas las fuentes) y Navegador (abre la web para detectar el video manualmente).

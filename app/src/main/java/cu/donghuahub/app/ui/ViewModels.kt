@@ -261,7 +261,6 @@ class DetailViewModel @Inject constructor(
     fun setAscending(v: Boolean) { ascending.value = v }
 
     fun download(n: Int, onManual: () -> Unit) = viewModelScope.launch {
-        if (!repo.canAutoDownload(norm, n)) { onManual(); return@launch }
         val ok = repo.download(norm, n)
         _ui.update { it.copy(message = if (ok) "Episodio $n en cola" else "Episodio $n ya está en la lista de descargas") }
     }

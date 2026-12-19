@@ -32,6 +32,8 @@ import javax.crypto.spec.SecretKeySpec
 import javax.inject.Inject
 import javax.inject.Singleton
 
+/** Los videos de menos de 15 min (avances, anuncios, clips) se descartan en la descarga automática. */
+private const val MIN_DURATION_SEC = 15 * 60
 private const val PARALLEL_SEGMENTS = 24
 private const val PARALLEL_CONNECTIONS = 8
 
@@ -70,8 +72,20 @@ class DownloadEngine @Inject constructor(
             for (c in cands) {
                 try {
                     setStatus(Dl.DOWNLOADING)
-                    val file = if (c.isHls) downloadHls(c, base, quality, workDir, sink)
+                    val minSec = if (c.server == "manual") 0 else MIN_DURATION_SEC
+                    if (!c.isHls && minSec > 0) {
+                        val dur = remoteDurationSec(c)
+                        if (dur != null && dur < minSec) throw IOException("Video demasiado corto (${dur / 60} min): descartado")
+                    }
+                    val file = if (c.isHls) downloadHls(c, base, quality, workDir, sink, minSec)
                     else downloadDirect(c, base, workDir, sink)
+                    if (minSec > 0 && !c.isHls) {
+                        val d2 = localDurationSec(file)
+                        if (d2 != null && d2 < minSec) {
+                            file.delete()
+                            throw IOException("Video demasiado corto (${d2 / 60} min): descartado")
+                        }
+                    }
 
                     var finalFile = file
                     var ext = "mp4"
@@ -122,6 +136,33 @@ class DownloadEngine @Inject constructor(
                 ". Usa «Detectar manualmente» en el capítulo.",
             lastErr,
         )
+    }
+
+    private fun remoteDurationSec(c: MediaCandidate): Long? = try {
+        val r = android.media.MediaMetadataRetriever()
+        try {
+            val h = HashMap<String, String>()
+            c.referer?.let { h["Referer"] = it }
+            h["User-Agent"] = cu.donghuahub.app.source.USER_AGENT
+            r.setDataSource(c.url, h)
+            r.extractMetadata(android.media.MediaMetadataRetriever.METADATA_KEY_DURATION)?.toLongOrNull()?.div(1000)
+        } finally {
+            r.release()
+        }
+    } catch (e: Exception) {
+        null
+    }
+
+    private fun localDurationSec(f: File): Long? = try {
+        val r = android.media.MediaMetadataRetriever()
+        try {
+            r.setDataSource(f.absolutePath)
+            r.extractMetadata(android.media.MediaMetadataRetriever.METADATA_KEY_DURATION)?.toLongOrNull()?.div(1000)
+        } finally {
+            r.release()
+        }
+    } catch (e: Exception) {
+        null
     }
 
     // ---------- Archivo directo: varias conexiones a la vez (Range) ----------
@@ -254,6 +295,7 @@ class DownloadEngine @Inject constructor(
         quality: Int,
         workDir: File,
         sink: ProgressSink,
+        minSec: Int = 0,
     ): File = withContext(Dispatchers.IO) {
         val headers = c.referer?.let { mapOf("Referer" to it) } ?: emptyMap()
         var url = c.url
@@ -263,6 +305,10 @@ class DownloadEngine @Inject constructor(
             pl = Hls.parse(http.getString(url, c.referer, allowWebFallback = false), url)
         }
         if (pl.segments.isEmpty()) throw IOException("Lista HLS sin segmentos")
+        val total = pl.totalDuration
+        if (minSec > 0 && total > 0 && total < minSec) {
+            throw IOException("Video demasiado corto (${(total / 60).toInt()} min): descartado")
+        }
 
         val dir = File(workDir, "$base.${c.url.hashCode().toUInt()}.hls").apply { mkdirs() }
         val keys = ConcurrentHashMap<String, ByteArray>()

@@ -18,6 +18,7 @@ import androidx.compose.material.icons.filled.Add
 import androidx.compose.material.icons.filled.ArrowDropDown
 import androidx.compose.material.icons.filled.Check
 import androidx.compose.material.icons.filled.CheckCircle
+import androidx.compose.material.icons.filled.Public
 import androidx.compose.material.icons.filled.Radar
 import androidx.compose.material.icons.filled.Remove
 import androidx.compose.material.icons.filled.Download
@@ -215,7 +216,7 @@ fun DetailScreen(
             items(episodes, key = { it.number }) { ep ->
                 EpisodeRow(
                     ep,
-                    onDownload = { vm.download(ep.number) { onSniff(vm.norm, ep.number) } },
+                    onDownload = { vm.download(ep.number) {} },
                     onPlay = { ep.download?.let { onPlay(it.id) } },
                     onToggleWatched = { vm.setWatched(ep.number, !ep.watched) },
                     onSniff = { onSniff(vm.norm, ep.number) },
@@ -288,7 +289,10 @@ private fun EpisodeRow(
                             tint = if (ep.watched) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.surfaceVariant,
                         )
                     }
-                    IconButton(onClick = onDownload) { Icon(Icons.Filled.Download, "Descargar") }
+                    // Navegador: abre la web del capítulo para detectar el video a mano.
+                    IconButton(onClick = onSniff) { Icon(Icons.Filled.Public, "Abrir en el navegador (manual)") }
+                    // Descarga automática.
+                    IconButton(onClick = onDownload) { Icon(Icons.Filled.Download, "Descargar automáticamente") }
                 }
             }
         }

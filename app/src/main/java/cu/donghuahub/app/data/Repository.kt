@@ -212,8 +212,7 @@ class Repository @Inject constructor(
 
     /** Encola con resolución automática (solo fuentes que no son "manuales"). */
     suspend fun download(norm: String, number: Int): Boolean {
-        val auto = sources.all().filter { !it.manual }.map { it.id }.toSet()
-        val eps = episodeDao.byNorm(norm).filter { it.number == number && !it.limited && it.sourceId in auto }
+        val eps = episodeDao.byNorm(norm).filter { it.number == number && !it.limited }
         if (eps.isEmpty()) return false
         val entries = serieDao.byNorm(norm)
         val title = entries.firstOrNull()?.title ?: Norm.prettySlug(norm)
