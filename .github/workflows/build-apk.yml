@@ -47,7 +47,15 @@ jobs:
       - name: Renombrar APK
         run: |
           mkdir -p out
-          cp app/build/outputs/apk/release/app-release.apk "out/DonghuaHub-v1.0.${{ github.run_number }}.apk"
+          cp app/build/outputs/apk/release/app-release.apk "out/DonghuaHub-v1.0.7.apk"
+
+      - name: Verificar firma e integridad del APK
+        run: |
+          BT=$(ls -d "$ANDROID_HOME"/build-tools/* | sort -V | tail -1)
+          "$BT/apksigner" verify --verbose --print-certs out/DonghuaHub-v1.0.7.apk
+          "$BT/aapt2" dump badging out/DonghuaHub-v1.0.7.apk | head -3
+          sha256sum out/DonghuaHub-v1.0.7.apk
+          ls -l out/
 
       - name: Subir artifact
         uses: actions/upload-artifact@v4
@@ -58,6 +66,7 @@ jobs:
       - name: Publicar Release
         uses: softprops/action-gh-release@v2
         with:
-          tag_name: v1.0.${{ github.run_number }}
-          name: DonghuaHub v1.0.${{ github.run_number }}
+          tag_name: v1.0.7
+          name: DonghuaHub v1.0.7
+          body: "Build #${{ github.run_number }} (versionCode ${{ github.run_number }})"
           files: out/*.apk

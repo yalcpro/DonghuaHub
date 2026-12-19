@@ -24,7 +24,7 @@ android {
         targetSdk = 35
         val run = System.getenv("GITHUB_RUN_NUMBER")?.toIntOrNull() ?: 1
         versionCode = run
-        versionName = "1.0.$run"
+        versionName = "1.0.7" // versión visible fija; versionCode sube en cada build para poder actualizar encima
     }
 
     signingConfigs {
