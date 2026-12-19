@@ -33,6 +33,7 @@ data class SourceConfig(
     val searchUrl: String,
     val coverSelectors: List<String>,
     val excludeSlugs: List<String>,
+    val manual: Boolean = false,
 ) {
     companion object {
         fun fromJson(o: JSONObject): SourceConfig {
@@ -59,6 +60,7 @@ data class SourceConfig(
                 searchUrl = o.optString("searchUrl", ""),
                 coverSelectors = strList("coverSelectors"),
                 excludeSlugs = strList("excludeSlugs"),
+                manual = o.optBoolean("manual", false),
             )
         }
     }
@@ -68,6 +70,8 @@ interface Source {
     val id: String
     val name: String
     val baseUrl: String
+    /** true = el video de esta fuente se obtiene a mano con "Detectar video". */
+    val manual: Boolean
     fun serieUrl(slug: String): String
     suspend fun listPage(kind: CatalogKind, page: Int): List<ParsedSerie>
     suspend fun genrePage(genre: String, page: Int): List<ParsedSerie>
@@ -81,6 +85,7 @@ abstract class BaseSource(protected val cfg: SourceConfig, protected val http: H
     override val id get() = cfg.id
     override val name get() = cfg.name
     override val baseUrl get() = cfg.baseUrl
+    override val manual get() = cfg.manual
 
     private val seriesRe = Regex(cfg.seriesHref)
     private val episodeRe = Regex(cfg.episodeHref)

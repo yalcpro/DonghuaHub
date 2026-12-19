@@ -32,6 +32,9 @@ import javax.crypto.spec.SecretKeySpec
 import javax.inject.Inject
 import javax.inject.Singleton
 
+private const val PARALLEL_SEGMENTS = 24
+private const val PARALLEL_CONNECTIONS = 8
+
 fun interface ProgressSink {
     suspend fun update(done: Long, total: Long, speed: Long)
 }
@@ -41,6 +44,7 @@ class DownloadEngine @Inject constructor(
     @ApplicationContext private val ctx: Context,
     private val http: Http,
     private val resolver: VideoResolver,
+    private val prefs: cu.donghuahub.app.data.Prefs,
 ) {
     /** Resuelve el video (probando cada fuente y servidor) y lo descarga. Devuelve el URI final guardado. */
     suspend fun run(
@@ -53,6 +57,8 @@ class DownloadEngine @Inject constructor(
         val workDir = Storage.workDir(ctx)
         val base = Storage.safe(e.id.replace('#', '_'))
         val name = "${Storage.safe(e.serieTitle)} - Ep ${"%03d".format(e.number)}"
+        val st = prefs.current()
+        val serieFolder = if (st.seriesFolders) Storage.safe(e.serieTitle) else null
         var lastErr: Throwable? = null
 
         // Enlace detectado manualmente (sniffer): se prueba primero, sin resolver.
@@ -82,7 +88,7 @@ class DownloadEngine @Inject constructor(
                             mime = "video/mp2t"
                         }
                     }
-                    return Storage.saveToMovies(ctx, finalFile, Storage.safe(e.serieTitle), "$name.$ext", mime)
+                    return Storage.save(ctx, finalFile, st.downloadTree, serieFolder, "$name.$ext", mime)
                 } catch (ex: CancellationException) {
                     throw ex
                 } catch (ex: Exception) {
@@ -93,6 +99,7 @@ class DownloadEngine @Inject constructor(
         }
 
         if (manual != null) {
+            setStatus(Dl.DOWNLOADING)
             val c = MediaCandidate(manual, manual.contains(".m3u8", true), null, "manual", manualRef)
             tryCandidates(listOf(c))?.let { return it }
         }
@@ -117,6 +124,75 @@ class DownloadEngine @Inject constructor(
         )
     }
 
+    // ---------- Archivo directo: varias conexiones a la vez (Range) ----------
+    private suspend fun downloadParallel(
+        c: MediaCandidate,
+        base: String,
+        workDir: File,
+        sink: ProgressSink,
+    ): File? = withContext(Dispatchers.IO) {
+        // ¿El servidor admite rangos y cuánto pesa?
+        val total = http.client.newCall(http.request(c.url, c.referer, mapOf("Range" to "bytes=0-0"))).execute().use { r ->
+            if (r.code != 206) return@use -1L
+            r.header("Content-Range")?.substringAfter('/')?.toLongOrNull() ?: -1L
+        }
+        if (total < 8L * 1024 * 1024) return@withContext null
+
+        val out = File(workDir, "$base.${c.url.hashCode().toUInt()}.par")
+        val chunk = 4L * 1024 * 1024
+        val parts = ((total + chunk - 1) / chunk).toInt()
+        val done = AtomicLong(0)
+        val started = System.currentTimeMillis()
+        val lastReport = AtomicLong(0)
+        val sem = Semaphore(PARALLEL_CONNECTIONS)
+        java.io.RandomAccessFile(out, "rw").use { raf ->
+            raf.setLength(total)
+            val ch = raf.channel
+            coroutineScope {
+                (0 until parts).map { i ->
+                    async {
+                        sem.withPermit {
+                            val from = i * chunk
+                            val to = minOf(total - 1, from + chunk - 1)
+                            var attempt = 0
+                            while (true) {
+                                try {
+                                    http.client.newCall(http.request(c.url, c.referer, mapOf("Range" to "bytes=$from-$to"))).execute().use { r ->
+                                        if (r.code != 206) throw IOException("HTTP ${r.code}")
+                                        val input = r.body!!.byteStream()
+                                        val buf = ByteArray(64 * 1024)
+                                        var pos = from
+                                        while (true) {
+                                            val n = input.read(buf)
+                                            if (n < 0) break
+                                            ch.write(java.nio.ByteBuffer.wrap(buf, 0, n), pos)
+                                            pos += n
+                                            done.addAndGet(n.toLong())
+                                            val now = System.currentTimeMillis()
+                                            val prev = lastReport.get()
+                                            if (now - prev >= 400 && lastReport.compareAndSet(prev, now)) {
+                                                currentCoroutineContext().ensureActive()
+                                                val secs = ((now - started) / 1000.0).coerceAtLeast(1.0)
+                                                sink.update(done.get(), total, (done.get() / secs).toLong())
+                                            }
+                                        }
+                                        if (pos != to + 1) throw IOException("Parte incompleta")
+                                    }
+                                    break
+                                } catch (ex: IOException) {
+                                    if (++attempt >= 3) throw ex
+                                    kotlinx.coroutines.delay(500L * attempt)
+                                }
+                            }
+                        }
+                    }
+                }.awaitAll()
+            }
+        }
+        sink.update(total, total, 0)
+        out
+    }
+
     // ---------- Archivo directo con reanudación (Range) ----------
     private suspend fun downloadDirect(
         c: MediaCandidate,
@@ -124,6 +200,13 @@ class DownloadEngine @Inject constructor(
         workDir: File,
         sink: ProgressSink,
     ): File = withContext(Dispatchers.IO) {
+        try {
+            downloadParallel(c, base, workDir, sink)?.let { return@withContext it }
+        } catch (ex: CancellationException) {
+            throw ex
+        } catch (ex: Exception) {
+            // si falla el modo rápido se intenta con una sola conexión
+        }
         val out = File(workDir, "$base.${c.url.hashCode().toUInt()}.part")
         var existing = if (out.exists()) out.length() else 0L
         val headers = if (existing > 0) mapOf("Range" to "bytes=$existing-") else emptyMap()
@@ -183,11 +266,12 @@ class DownloadEngine @Inject constructor(
 
         val dir = File(workDir, "$base.${c.url.hashCode().toUInt()}.hls").apply { mkdirs() }
         val keys = ConcurrentHashMap<String, ByteArray>()
-        val sem = Semaphore(6)
+        val sem = Semaphore(PARALLEL_SEGMENTS)
         val doneSegs = AtomicInteger(0)
         val bytes = AtomicLong(0)
         val count = pl.segments.size
         val startedAt = System.currentTimeMillis()
+        val lastReport = AtomicLong(0)
 
         suspend fun fetch(u: String): ByteArray {
             var last: Exception? = null
@@ -226,12 +310,16 @@ class DownloadEngine @Inject constructor(
                             tmp.writeBytes(data)
                             tmp.renameTo(f)
                         }
-                        bytes.addAndGet(f.length())
+                        val b = bytes.addAndGet(f.length())
                         val d = doneSegs.incrementAndGet()
-                        val b = bytes.get()
-                        val est = b * count / d
-                        val secs = ((System.currentTimeMillis() - startedAt) / 1000).coerceAtLeast(1)
-                        sink.update(b, est, b / secs)
+                        val nowMs = System.currentTimeMillis()
+                        val prev = lastReport.get()
+                        // Máximo ~3 actualizaciones por segundo (cada una escribe en la base de datos).
+                        if (d == count || (nowMs - prev >= 350 && lastReport.compareAndSet(prev, nowMs))) {
+                            val est = b * count / d
+                            val secs = ((nowMs - startedAt) / 1000.0).coerceAtLeast(1.0)
+                            sink.update(b, est, (b / secs).toLong())
+                        }
                     }
                 }
             }.awaitAll()

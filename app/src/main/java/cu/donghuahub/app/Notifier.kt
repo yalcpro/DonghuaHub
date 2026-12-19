@@ -17,6 +17,8 @@ object Notifier {
     const val CH_DOWNLOADS = "downloads"
     const val CH_NEW = "new_episodes"
     const val EXTRA_NORM = "open_norm"
+    const val EXTRA_EPISODE = "open_episode"
+    const val EXTRA_SNIFF = "open_sniff"
 
     fun createChannels(ctx: Context) {
         val nm = ctx.getSystemService(NotificationManager::class.java)
@@ -33,9 +35,11 @@ object Notifier {
             ContextCompat.checkSelfPermission(ctx, Manifest.permission.POST_NOTIFICATIONS) ==
             PackageManager.PERMISSION_GRANTED
 
-    private fun openIntent(ctx: Context, norm: String, code: Int): PendingIntent {
+    private fun openIntent(ctx: Context, norm: String, code: Int, episode: Int = -1, sniff: Boolean = false): PendingIntent {
         val i = Intent(ctx, MainActivity::class.java)
             .putExtra(EXTRA_NORM, norm)
+            .putExtra(EXTRA_EPISODE, episode)
+            .putExtra(EXTRA_SNIFF, sniff)
             .addFlags(Intent.FLAG_ACTIVITY_SINGLE_TOP or Intent.FLAG_ACTIVITY_NEW_TASK)
         return PendingIntent.getActivity(ctx, code, i, PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT)
     }
@@ -47,32 +51,23 @@ object Notifier {
             PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT,
         )
 
-    fun newEpisode(ctx: Context, norm: String, title: String, number: Int, auto: Boolean) {
+    /** "Hay un capítulo nuevo, ¿quieres descargarlo?" → lleva directo al capítulo. */
+    fun newEpisode(ctx: Context, norm: String, title: String, number: Int) {
         if (!canNotify(ctx)) return
         val id = (norm + number).hashCode()
-        val dl = PendingIntent.getBroadcast(
-            ctx, id,
-            Intent(ctx, NotificationActionReceiver::class.java)
-                .setAction(NotificationActionReceiver.ACTION_DOWNLOAD)
-                .putExtra(NotificationActionReceiver.EXTRA_NORM, norm)
-                .putExtra(NotificationActionReceiver.EXTRA_NUMBER, number)
-                .putExtra(NotificationActionReceiver.EXTRA_NOTIF_ID, id),
-            PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT,
-        )
-        val open = openIntent(ctx, norm, id)
-        val b = NotificationCompat.Builder(ctx, CH_NEW)
+        val open = openIntent(ctx, norm, id, number)
+        val dl = openIntent(ctx, norm, id + 1, number, sniff = true)
+        val n = NotificationCompat.Builder(ctx, CH_NEW)
             .setSmallIcon(R.drawable.ic_stat)
             .setContentTitle("$title – Episodio $number disponible")
-            .setContentText(
-                if (auto) "Descargando automáticamente (solo WiFi)"
-                else "Descárgalo sin abrir la app o ábrelo",
-            )
+            .setContentText("Hay un capítulo nuevo. ¿Quieres descargarlo?")
             .setAutoCancel(true)
             .setContentIntent(open)
             .setPriority(NotificationCompat.PRIORITY_HIGH)
-        if (!auto) b.addAction(0, "Descargar", dl)
-        b.addAction(0, "Abrir", open)
-        NotificationManagerCompat.from(ctx).notify(id, b.build())
+            .addAction(0, "Descargar", dl)
+            .addAction(0, "Ver capítulo", open)
+            .build()
+        NotificationManagerCompat.from(ctx).notify(id, n)
     }
 
     fun downloadDone(ctx: Context, norm: String, title: String, number: Int) {

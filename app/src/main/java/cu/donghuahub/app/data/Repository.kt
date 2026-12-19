@@ -205,8 +205,15 @@ class Repository @Inject constructor(
     // ---------- Descargas ----------
 
     /** Encola un capítulo. Devuelve false si ya estaba descargado o en cola. */
+    suspend fun canAutoDownload(norm: String, number: Int): Boolean {
+        val auto = sources.all().filter { !it.manual }.map { it.id }.toSet()
+        return episodeDao.byNorm(norm).any { it.number == number && !it.limited && it.sourceId in auto }
+    }
+
+    /** Encola con resolución automática (solo fuentes que no son "manuales"). */
     suspend fun download(norm: String, number: Int): Boolean {
-        val eps = episodeDao.byNorm(norm).filter { it.number == number && !it.limited }
+        val auto = sources.all().filter { !it.manual }.map { it.id }.toSet()
+        val eps = episodeDao.byNorm(norm).filter { it.number == number && !it.limited && it.sourceId in auto }
         if (eps.isEmpty()) return false
         val entries = serieDao.byNorm(norm)
         val title = entries.firstOrNull()?.title ?: Norm.prettySlug(norm)

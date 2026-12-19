@@ -20,6 +20,7 @@ import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.foundation.layout.size
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.filled.Add
 import androidx.compose.material.icons.filled.CheckCircle
 import androidx.compose.material.icons.filled.DarkMode
 import androidx.compose.material.icons.filled.Download
@@ -100,6 +101,13 @@ fun SettingsScreen(vm: SettingsViewModel = hiltViewModel()) {
     val exportLauncher = rememberLauncherForActivityResult(ActivityResultContracts.CreateDocument("application/json")) { u ->
         if (u != null) vm.export(u)
     }
+    val folderLauncher = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocumentTree()) { u ->
+        if (u != null) vm.setDownloadTree(u)
+    }
+    var addSource by remember { mutableStateOf(false) }
+    var newName by remember { mutableStateOf("") }
+    var newUrl by remember { mutableStateOf("https://") }
+    var newJson by remember { mutableStateOf<String?>(null) }
     val importLauncher = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocument()) { u ->
         if (u != null) vm.import(u)
     }
@@ -178,15 +186,39 @@ fun SettingsScreen(vm: SettingsViewModel = hiltViewModel()) {
                 Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                     (1..4).forEach { n -> FilterChip(s.maxParallel == n, { vm.setParallel(n) }, label = { Text("$n") }) }
                 }
-                Text("Se guardan en Películas/DonghuaHub/<Serie>/", style = MaterialTheme.typography.bodySmall)
+                Text("Carpeta de descarga", style = MaterialTheme.typography.labelLarge)
+                val folderLabel = if (s.downloadTree.isBlank()) "Download/DonghuaHub (predeterminada)"
+                else Uri.parse(s.downloadTree).lastPathSegment?.substringAfter(':')?.ifBlank { null } ?: "Carpeta elegida"
+                Text(folderLabel, style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.primary)
+                Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    OutlinedButton(onClick = { folderLauncher.launch(null) }) { Text("Elegir carpeta") }
+                    if (s.downloadTree.isNotBlank()) OutlinedButton(onClick = { vm.setDownloadTree(null) }) { Text("Restablecer") }
+                }
+                Row(verticalAlignment = Alignment.CenterVertically) {
+                    Column(Modifier.weight(1f)) {
+                        Text("Una carpeta por serie")
+                        Text(
+                            "Ej.: …/Renegade Immortal/ con todos sus capítulos",
+                            style = MaterialTheme.typography.bodySmall,
+                        )
+                    }
+                    Switch(s.seriesFolders, vm::setSeriesFolders)
+                }
             }
 
             // ---- Revisión ----
             SectionCard("Alertas", Icons.Filled.Notifications) {
-                OutlinedButton(onClick = { showTimePicker(ctx, s.defaultHour, s.defaultMinute) { h, m -> vm.setDefaultTime(h, m) } }) {
-                    Text("Hora de revisión por defecto: ${two(s.defaultHour)}:${two(s.defaultMinute)}")
+                Row(verticalAlignment = Alignment.CenterVertically) {
+                    Column(Modifier.weight(1f)) {
+                        Text("Avisar de nuevos capítulos de las series que sigues")
+                        Text(
+                            "La app mira qué días salieron los 3 últimos capítulos de cada serie y la revisa esos días a las 9:00 p. m. " +
+                                "Si aún no aparece, reintenta cada 30 min durante 2 horas. La notificación te lleva al capítulo.",
+                            style = MaterialTheme.typography.bodySmall,
+                        )
+                    }
+                    Switch(s.notifyNew, vm::setNotifyNew)
                 }
-                Text("Cada serie puede cambiar su día y hora desde su pantalla.", style = MaterialTheme.typography.bodySmall)
             }
 
             // ---- Fuentes ----
@@ -199,9 +231,14 @@ fun SettingsScreen(vm: SettingsViewModel = hiltViewModel()) {
                                 Text("Editar selectores")
                             }
                         }
+                        if (src.custom) TextButton(onClick = { vm.removeSource(src.id) }) { Text("Quitar") }
                         Switch(src.enabled, { vm.setSourceEnabled(src.id, it) })
                     }
                     HorizontalDivider()
+                }
+                OutlinedButton(onClick = { addSource = true }) {
+                    Icon(Icons.Filled.Add, null, Modifier.size(18.dp))
+                    Text("Añadir fuente", Modifier.padding(start = 6.dp))
                 }
             }
 
@@ -222,6 +259,48 @@ fun SettingsScreen(vm: SettingsViewModel = hiltViewModel()) {
                 }
             }
         }
+    }
+
+    if (addSource) {
+        AlertDialog(
+            onDismissRequest = { addSource = false },
+            icon = { Icon(Icons.Filled.Warning, null, tint = MaterialTheme.colorScheme.error) },
+            title = { Text("Añadir fuente") },
+            text = {
+                Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                    Text(
+                        "Advertencia: no se garantiza que la app funcione correctamente ni que muestre resultados con una fuente añadida. " +
+                            "Cada sitio web tiene una estructura distinta; después de añadirla puede que debas ajustar sus selectores.",
+                        style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.error,
+                    )
+                    OutlinedTextField(newName, { newName = it }, label = { Text("Nombre") }, singleLine = true, modifier = Modifier.fillMaxWidth())
+                    OutlinedTextField(newUrl, { newUrl = it }, label = { Text("Dirección del sitio") }, singleLine = true, modifier = Modifier.fillMaxWidth())
+                }
+            },
+            confirmButton = {
+                TextButton(
+                    enabled = newName.isNotBlank() && newUrl.startsWith("http"),
+                    onClick = { newJson = vm.templateFor(newName, newUrl); addSource = false },
+                ) { Text("Continuar") }
+            },
+            dismissButton = { TextButton(onClick = { addSource = false }) { Text("Cancelar") } },
+        )
+    }
+
+    newJson?.let { initial ->
+        var text by remember(initial) { mutableStateOf(initial) }
+        AlertDialog(
+            onDismissRequest = { newJson = null },
+            title = { Text("Selectores de la nueva fuente") },
+            text = {
+                OutlinedTextField(
+                    text, { text = it }, modifier = Modifier.fillMaxWidth().heightIn(min = 240.dp, max = 420.dp),
+                    textStyle = MaterialTheme.typography.bodySmall.copy(fontFamily = FontFamily.Monospace, fontSize = 11.sp),
+                )
+            },
+            confirmButton = { TextButton(onClick = { vm.addSource(text); newJson = null; newName = ""; newUrl = "https://" }) { Text("Guardar") } },
+            dismissButton = { TextButton(onClick = { newJson = null }) { Text("Cancelar") } },
+        )
     }
 
     editing?.let { src ->

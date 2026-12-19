@@ -30,14 +30,11 @@ class CheckWorker @AssistedInject constructor(
             } catch (e: Exception) {
                 emptyList<Int>() to listOf(e.message ?: "error")
             }
-            val auto = f.mode == FollowMode.AUTO
 
             // Avisa de cada capítulo nuevo (máx. 5 notificaciones por serie para no saturar).
             for (n in newEps.takeLast(5)) {
-                if (auto) repo.download(f.norm, n)
-                Notifier.newEpisode(applicationContext, f.norm, f.title, n, auto)
+                Notifier.newEpisode(applicationContext, f.norm, f.title, n)
             }
-            if (auto && newEps.size > 5) newEps.dropLast(5).forEach { repo.download(f.norm, it) }
 
             // Si la revisión vino de una alarma: reintentar o pasar a la siguiente fecha.
             if (norm != null) {

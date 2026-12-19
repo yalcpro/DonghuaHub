@@ -25,6 +25,9 @@ data class Settings(
     val extraBlocked: String = "",
     val theme: String = "SYSTEM", // SYSTEM | LIGHT | DARK
     val dynamicColor: Boolean = false,
+    val downloadTree: String = "",       // URI de carpeta elegida (vacío = Download/DonghuaHub)
+    val seriesFolders: Boolean = true,   // una carpeta por serie
+    val notifyNew: Boolean = true,       // avisar de capítulos nuevos de las series seguidas
 )
 
 @Singleton
@@ -37,6 +40,9 @@ class Prefs @Inject constructor(@ApplicationContext private val ctx: Context) {
     private val kBlocked = stringPreferencesKey("extra_blocked")
     private val kTheme = stringPreferencesKey("theme")
     private val kDynamic = booleanPreferencesKey("dynamic_color")
+    private val kTree = stringPreferencesKey("download_tree")
+    private val kSeriesFolders = booleanPreferencesKey("series_folders")
+    private val kNotify = booleanPreferencesKey("notify_new")
 
     val settings: Flow<Settings> = ctx.dataStore.data.map { p ->
         Settings(
@@ -48,6 +54,9 @@ class Prefs @Inject constructor(@ApplicationContext private val ctx: Context) {
             extraBlocked = p[kBlocked] ?: "",
             theme = p[kTheme] ?: "SYSTEM",
             dynamicColor = p[kDynamic] ?: false,
+            downloadTree = p[kTree] ?: "",
+            seriesFolders = p[kSeriesFolders] ?: true,
+            notifyNew = p[kNotify] ?: true,
         )
     }
 
@@ -60,8 +69,15 @@ class Prefs @Inject constructor(@ApplicationContext private val ctx: Context) {
     suspend fun setExtraBlocked(v: String) = ctx.dataStore.edit { it[kBlocked] = v }
     suspend fun setTheme(v: String) = ctx.dataStore.edit { it[kTheme] = v }
     suspend fun setDynamicColor(v: Boolean) = ctx.dataStore.edit { it[kDynamic] = v }
+    suspend fun setDownloadTree(v: String) = ctx.dataStore.edit { it[kTree] = v }
+    suspend fun setSeriesFolders(v: Boolean) = ctx.dataStore.edit { it[kSeriesFolders] = v }
+    suspend fun setNotifyNew(v: Boolean) = ctx.dataStore.edit { it[kNotify] = v }
 
     // --- Fuentes: activar/desactivar y configuración editable ---
+    private val kCustom = stringPreferencesKey("custom_sources")
+    fun customSources(p: Preferences): String = p[kCustom] ?: "[]"
+    suspend fun setCustomSources(json: String) = ctx.dataStore.edit { it[kCustom] = json }
+
     private fun enKey(id: String) = booleanPreferencesKey("src_en_$id")
     private fun cfgKey(id: String) = stringPreferencesKey("src_cfg_$id")
 

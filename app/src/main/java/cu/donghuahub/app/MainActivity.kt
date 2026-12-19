@@ -76,10 +76,12 @@ class MainActivity : ComponentActivity() {
 
     // Serie a abrir cuando se toca una notificación.
     private val pendingNorm = mutableStateOf<String?>(null)
+    private val pendingEp = mutableStateOf(-1)
+    private val pendingSniff = mutableStateOf(false)
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
-        pendingNorm.value = intent?.getStringExtra(Notifier.EXTRA_NORM)
+        readIntent(intent)
         setContent {
             val s by prefs.settings.collectAsState(initial = Settings())
             val dark = when (s.theme) {
@@ -97,7 +99,7 @@ class MainActivity : ComponentActivity() {
                 )
             }
             DonghuaTheme(mode = s.theme, dynamic = s.dynamicColor) {
-                Root(pendingNorm.value) { pendingNorm.value = null }
+                Root(pendingNorm.value, pendingEp.value, pendingSniff.value) { pendingNorm.value = null }
             }
         }
     }
@@ -105,12 +107,18 @@ class MainActivity : ComponentActivity() {
     override fun onNewIntent(intent: Intent) {
         super.onNewIntent(intent)
         setIntent(intent)
-        pendingNorm.value = intent.getStringExtra(Notifier.EXTRA_NORM)
+        readIntent(intent)
+    }
+
+    private fun readIntent(i: Intent?) {
+        pendingEp.value = i?.getIntExtra(Notifier.EXTRA_EPISODE, -1) ?: -1
+        pendingSniff.value = i?.getBooleanExtra(Notifier.EXTRA_SNIFF, false) ?: false
+        pendingNorm.value = i?.getStringExtra(Notifier.EXTRA_NORM)
     }
 }
 
 @Composable
-private fun Root(openNorm: String?, consumed: () -> Unit) {
+private fun Root(openNorm: String?, openEp: Int, openSniff: Boolean, consumed: () -> Unit) {
     val nav = rememberNavController()
 
     // Pide el permiso de notificaciones al entrar por primera vez (Android 13+).
@@ -120,7 +128,8 @@ private fun Root(openNorm: String?, consumed: () -> Unit) {
     }
     LaunchedEffect(openNorm) {
         if (openNorm != null) {
-            nav.navigate("detail/$openNorm")
+            nav.navigate("detail/$openNorm?ep=$openEp")
+            if (openSniff && openEp >= 0) nav.navigate("sniffer/$openNorm/$openEp")
             consumed()
         }
     }
@@ -157,7 +166,13 @@ private fun Root(openNorm: String?, consumed: () -> Unit) {
             composable("search") { SearchScreen(onOpen = openDetail, onBack = { nav.popBackStack() }) }
             composable("downloads") { DownloadsScreen(onPlay = play, onSearch = openSearch, onSniff = { n, i -> nav.navigate("sniffer/$n/$i") }) }
             composable("settings") { SettingsScreen() }
-            composable("detail/{norm}") {
+            composable(
+                "detail/{norm}?ep={ep}",
+                arguments = listOf(androidx.navigation.navArgument("ep") {
+                    type = androidx.navigation.NavType.IntType
+                    defaultValue = -1
+                }),
+            ) {
                 DetailScreen(
                     onBack = { nav.popBackStack() }, onPlay = play,
                     onSniff = { n, i -> nav.navigate("sniffer/$n/$i") },

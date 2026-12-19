@@ -15,6 +15,8 @@ import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.horizontalScroll
 import androidx.compose.material.icons.Icons
@@ -74,7 +76,7 @@ fun SnifferScreen(onBack: () -> Unit, vm: SnifferViewModel = hiltViewModel()) {
                 navigationIcon = { IconButton(onClick = onBack) { Icon(Icons.AutoMirrored.Filled.ArrowBack, "Atrás") } },
                 actions = {
                     IconButton(onClick = { sheet = true }) {
-                        BadgedBox(badge = { if (ui.media.isNotEmpty()) Badge { Text("${ui.media.size}") } }) {
+                        BadgedBox(badge = { if (ui.detected > 0) Badge { Text("${ui.detected}") } }) {
                             Icon(Icons.Filled.Download, "Videos detectados")
                         }
                     }
@@ -123,7 +125,7 @@ fun SnifferScreen(onBack: () -> Unit, vm: SnifferViewModel = hiltViewModel()) {
                                         return WebResourceResponse("text/plain", "utf-8", ByteArrayInputStream(ByteArray(0)))
                                     }
                                     val s = u.toString()
-                                    if (MediaSniff.isMedia(s)) vm.onMedia(s)
+                                    if (MediaSniff.isMedia(s)) vm.onMedia(s, url)
                                     return null
                                 }
                                 override fun shouldOverrideUrlLoading(view: WebView?, r: WebResourceRequest?): Boolean {
@@ -145,20 +147,43 @@ fun SnifferScreen(onBack: () -> Unit, vm: SnifferViewModel = hiltViewModel()) {
 
     if (sheet) {
         ModalBottomSheet(onDismissRequest = { sheet = false }) {
-            Column(Modifier.padding(bottom = 24.dp)) {
-                Text("Videos detectados", Modifier.padding(16.dp), style = MaterialTheme.typography.titleMedium)
-                if (ui.media.isEmpty()) {
-                    Text("Aún no se detectó nada. Pulsa play en el reproductor.", Modifier.padding(horizontal = 16.dp), color = MaterialTheme.colorScheme.onSurfaceVariant)
+            Column(Modifier.padding(bottom = 24.dp).verticalScroll(rememberScrollState())) {
+                Row(Modifier.padding(16.dp), verticalAlignment = androidx.compose.ui.Alignment.CenterVertically) {
+                    Text("Videos detectados", Modifier.weight(1f), style = MaterialTheme.typography.titleMedium)
+                    if (ui.pending > 0) {
+                        androidx.compose.material3.CircularProgressIndicator(Modifier.size(20.dp), strokeWidth = 2.dp)
+                        Text("  Analizando ${ui.pending}…", style = MaterialTheme.typography.bodySmall)
+                    }
                 }
-                // Primero las listas HLS "maestras" (todas las calidades) y las más grandes.
-                ui.media.filter { !it.contains(".mpd", true) }.sortedBy { if (it.contains(".m3u8")) 0 else 1 }.forEach { m ->
-                    Column(
+                if (ui.media.isEmpty()) {
+                    Text(
+                        if (ui.pending > 0) "Leyendo calidades y tamaños…" else "Aún no se detectó nada. Pulsa play en el reproductor.",
+                        Modifier.padding(horizontal = 16.dp), color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    )
+                }
+                ui.media.forEach { m ->
+                    Row(
                         Modifier.fillMaxWidth().clickable {
-                            vm.download(m, current?.second); sheet = false
+                            vm.download(m.url, current?.second); sheet = false
                         }.padding(horizontal = 16.dp, vertical = 10.dp),
+                        verticalAlignment = androidx.compose.ui.Alignment.CenterVertically,
                     ) {
-                        Text(mediaLabel(m), style = MaterialTheme.typography.titleSmall)
-                        Text(m, maxLines = 1, overflow = TextOverflow.Ellipsis, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                        Column(Modifier.weight(1f)) {
+                            Text(
+                                (m.p?.let { "${it}p" } ?: "Calidad ?") + "  ·  " + m.kind,
+                                style = MaterialTheme.typography.titleMedium,
+                            )
+                            Text(
+                                listOfNotNull(
+                                    if (m.width != null && m.height != null) "${m.width}x${m.height}" else null,
+                                    m.sizeBytes?.let { "~" + fmtSize(it) },
+                                    m.durationSec?.let { fmtDuration(it) },
+                                ).ifEmpty { listOf("Sin más datos") }.joinToString("  ·  "),
+                                style = MaterialTheme.typography.bodyMedium,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                            )
+                        }
+                        Icon(Icons.Filled.Download, "Descargar", tint = MaterialTheme.colorScheme.primary)
                     }
                 }
             }
@@ -166,16 +191,20 @@ fun SnifferScreen(onBack: () -> Unit, vm: SnifferViewModel = hiltViewModel()) {
     }
 }
 
+private fun fmtSize(b: Long): String = when {
+    b >= 1L shl 30 -> "%.2f GB".format(b / (1L shl 30).toDouble())
+    b >= 1L shl 20 -> "%.0f MB".format(b / (1L shl 20).toDouble())
+    else -> "%.0f KB".format(b / 1024.0)
+}
+
+private fun fmtDuration(sec: Double): String {
+    val t = sec.toLong()
+    val h = t / 3600
+    val m = (t % 3600) / 60
+    val s = t % 60
+    return if (h > 0) "%d:%02d:%02d".format(h, m, s) else "%d:%02d".format(m, s)
+}
+
 private fun rootOf(h: String?): String =
     (h ?: "").lowercase().removePrefix("www.").split('.').takeLast(2).joinToString(".")
 
-private fun mediaLabel(u: String): String {
-    val type = when {
-        u.contains(".m3u8", true) -> "HLS"
-        u.contains(".mpd", true) -> "DASH"
-        else -> "MP4"
-    }
-    val res = Regex("""(\d{3,4})x(\d{3,4})""").find(u)?.let { " · ${it.groupValues[1]}x${it.groupValues[2]}" }
-        ?: Regex("""(1080|720|480|360|240)p?""").find(u)?.let { " · ${it.groupValues[1]}p" } ?: ""
-    return "$type$res"
-}

@@ -25,6 +25,8 @@ class Http @Inject constructor(private val web: HiddenWebView) {
     val client: OkHttpClient = OkHttpClient.Builder()
         .connectTimeout(20, TimeUnit.SECONDS)
         .readTimeout(40, TimeUnit.SECONDS)
+        .connectionPool(okhttp3.ConnectionPool(48, 5, TimeUnit.MINUTES))
+        .dispatcher(okhttp3.Dispatcher().apply { maxRequests = 128; maxRequestsPerHost = 64 })
         .followRedirects(true)
         .followSslRedirects(true)
         .build()

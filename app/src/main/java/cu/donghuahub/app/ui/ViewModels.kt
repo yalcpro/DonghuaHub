@@ -22,6 +22,9 @@ import cu.donghuahub.app.data.Norm
 import cu.donghuahub.app.data.SerieType
 import cu.donghuahub.app.data.Status
 import cu.donghuahub.app.download.DownloadManager
+import cu.donghuahub.app.resolver.MediaInfo
+import cu.donghuahub.app.resolver.MediaProbe
+import kotlinx.coroutines.sync.withPermit
 import cu.donghuahub.app.source.AdBlock
 import cu.donghuahub.app.source.SourceInfo
 import cu.donghuahub.app.source.SourceRegistry
@@ -216,7 +219,7 @@ data class DetailUi(
 
 @HiltViewModel
 class DetailViewModel @Inject constructor(
-    handle: SavedStateHandle,
+    private val handle: SavedStateHandle,
     private val repo: Repository,
     private val prefs: Prefs,
     private val scheduler: Scheduler,
@@ -252,9 +255,13 @@ class DetailViewModel @Inject constructor(
         }
     }
 
+    /** Capítulo al que llevar al usuario (viene de la notificación), o -1. */
+    val focusEpisode: Int = handle.get<Int>("ep") ?: -1
+
     fun setAscending(v: Boolean) { ascending.value = v }
 
-    fun download(n: Int) = viewModelScope.launch {
+    fun download(n: Int, onManual: () -> Unit) = viewModelScope.launch {
+        if (!repo.canAutoDownload(norm, n)) { onManual(); return@launch }
         val ok = repo.download(norm, n)
         _ui.update { it.copy(message = if (ok) "Episodio $n en cola" else "Episodio $n ya está en la lista de descargas") }
     }
@@ -383,6 +390,43 @@ class SettingsViewModel @Inject constructor(
     fun setQuality(q: Int) = viewModelScope.launch { prefs.setQuality(q) }
     fun setTheme(t: String) = viewModelScope.launch { prefs.setTheme(t) }
     fun setDynamicColor(v: Boolean) = viewModelScope.launch { prefs.setDynamicColor(v) }
+    fun setSeriesFolders(v: Boolean) = viewModelScope.launch { prefs.setSeriesFolders(v) }
+
+    fun setDownloadTree(uri: android.net.Uri?) = viewModelScope.launch {
+        if (uri == null) {
+            prefs.setDownloadTree("")
+            _msg.value = "Carpeta restablecida: Download/DonghuaHub"
+        } else {
+            runCatching {
+                ctx.contentResolver.takePersistableUriPermission(
+                    uri, android.content.Intent.FLAG_GRANT_READ_URI_PERMISSION or android.content.Intent.FLAG_GRANT_WRITE_URI_PERMISSION,
+                )
+            }
+            prefs.setDownloadTree(uri.toString())
+            _msg.value = "Carpeta de descarga guardada"
+        }
+    }
+
+    fun setNotifyNew(v: Boolean) = viewModelScope.launch {
+        prefs.setNotifyNew(v)
+        scheduler.rescheduleAll()
+        if (v) scheduler.ensurePeriodic()
+    }
+
+    fun templateFor(name: String, url: String) = registry.template(name, url)
+
+    fun addSource(json: String) = viewModelScope.launch {
+        val err = registry.addCustom(json)
+        loadSources()
+        _msg.value = err?.let { "Fuente inválida: $it" } ?: "Fuente añadida"
+    }
+
+    fun removeSource(id: String) = viewModelScope.launch {
+        registry.removeCustom(id)
+        loadSources()
+        _msg.value = "Fuente eliminada"
+    }
+
     fun setParallel(n: Int) = viewModelScope.launch { prefs.setMaxParallel(n) }
     fun setDefaultTime(h: Int, m: Int) = viewModelScope.launch { prefs.setDefaultTime(h, m) }
 
@@ -446,7 +490,9 @@ class SettingsViewModel @Inject constructor(
 data class SnifferUi(
     val sources: List<Pair<String, String>> = emptyList(), // sourceId -> url del capítulo
     val selected: Int = 0,
-    val media: List<String> = emptyList(),
+    val media: List<MediaInfo> = emptyList(),
+    val detected: Int = 0,    // enlaces vistos por la red
+    val pending: Int = 0,     // enlaces que aún se están analizando
     val message: String? = null,
 )
 
@@ -454,6 +500,7 @@ data class SnifferUi(
 class SnifferViewModel @Inject constructor(
     handle: SavedStateHandle,
     private val repo: Repository,
+    private val probe: MediaProbe,
     val adBlock: AdBlock,
 ) : ViewModel() {
     val norm: String = handle["norm"] ?: ""
@@ -461,6 +508,8 @@ class SnifferViewModel @Inject constructor(
 
     private val _ui = MutableStateFlow(SnifferUi())
     val ui = _ui.asStateFlow()
+    private val seen = HashSet<String>()
+    private val gate = kotlinx.coroutines.sync.Semaphore(3)
 
     init {
         viewModelScope.launch {
@@ -470,9 +519,30 @@ class SnifferViewModel @Inject constructor(
         }
     }
 
-    fun select(i: Int) = _ui.update { it.copy(selected = i, media = emptyList()) }
+    fun select(i: Int) {
+        seen.clear()
+        _ui.update { it.copy(selected = i, media = emptyList(), detected = 0, pending = 0) }
+    }
 
-    fun onMedia(url: String) = _ui.update { if (url in it.media) it else it.copy(media = it.media + url) }
+    /** Llamado (desde cualquier hilo) por cada petición .m3u8/.mp4 que ve el WebView. */
+    fun onMedia(url: String, referer: String?) {
+        if (url.contains(".mpd", true)) return
+        if (!synchronized(seen) { seen.add(url) }) return
+        _ui.update { it.copy(detected = it.detected + 1, pending = it.pending + 1) }
+        viewModelScope.launch {
+            val infos = gate.withPermit { probe.probe(url, referer) }
+            _ui.update { st ->
+                val keys = st.media.map { it.dedupeKey }.toHashSet()
+                val add = infos.filter { keys.add(it.dedupeKey) }
+                st.copy(
+                    media = (st.media + add).sortedWith(
+                        compareByDescending<MediaInfo> { it.p ?: 0 }.thenByDescending { it.sizeBytes ?: 0L },
+                    ),
+                    pending = (st.pending - 1).coerceAtLeast(0),
+                )
+            }
+        }
+    }
 
     fun download(url: String, referer: String?) = viewModelScope.launch {
         val ok = repo.downloadManual(norm, number, url, referer)

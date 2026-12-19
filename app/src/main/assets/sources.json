@@ -3,6 +3,7 @@
     "id": "mundodonghua",
     "name": "Mundo Donghua",
     "baseUrl": "https://www.mundodonghua.com",
+    "manual": true,
     "lists": {
       "EMISION": "/lista-donghuas-emision",
       "FINALIZADO": "/lista-donghuas-finalizados",

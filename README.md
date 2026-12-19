@@ -72,3 +72,11 @@ El APK aparece en **Actions → Build APK → Artifacts** y en **Releases**.
 - Diseño: iconos Material 3, tema Sistema/Claro/Oscuro y colores dinámicos (Material You).
 - Descargas estilo 1DM: WebView oculto que elige servidor (Dailymotion → OK.ru → Rumble → VOE), pulsa play e intercepta .m3u8/.mp4; y "Detectar manualmente" (icono radar) si falla.
 - Base de datos v2 con migración (no se pierden seguidas ni descargas).
+
+## Novedades (v1.2)
+- MundoDonghua: el video se obtiene **manualmente** (botón de descarga → "Detectar video"). Tras pulsar play aparecen los enlaces con calidad (720p…), dimensiones, tamaño aproximado y duración.
+- Descargas más rápidas: 24 segmentos HLS en paralelo, MP4 con 8 conexiones, sin espera de resolución en descargas manuales.
+- Calidad preferida basada en la calidad comercial (1280x544 = 720p).
+- Carpeta de descarga configurable (por defecto Download/DonghuaHub) y carpeta por serie.
+- "Avisar de nuevos capítulos": revisa a las 9:00 p. m. los días en que salieron los 3 últimos capítulos; reintenta cada 30 min durante 2 h; la notificación lleva al capítulo.
+- Añadir fuentes personalizadas (con advertencia).

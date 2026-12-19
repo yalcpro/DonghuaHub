@@ -119,7 +119,20 @@ fun DetailScreen(
         },
         snackbarHost = { SnackbarHost(snack) },
     ) { pad ->
-        LazyColumn(Modifier.padding(pad), contentPadding = PaddingValues(bottom = 24.dp)) {
+        val listState = androidx.compose.foundation.lazy.rememberLazyListState()
+        var scrolled by remember { mutableStateOf(false) }
+        LaunchedEffect(episodes.size) {
+            if (!scrolled && vm.focusEpisode >= 0 && episodes.isNotEmpty()) {
+                val idx = episodes.indexOfFirst { it.number == vm.focusEpisode }
+                if (idx >= 0) {
+                    // Elementos fijos de arriba = total de elementos − capítulos.
+                    val fixed = (listState.layoutInfo.totalItemsCount - episodes.size).coerceAtLeast(0)
+                    listState.animateScrollToItem(fixed + idx)
+                    scrolled = true
+                }
+            }
+        }
+        LazyColumn(Modifier.padding(pad), state = listState, contentPadding = PaddingValues(bottom = 24.dp)) {
             item {
                 Row(Modifier.padding(12.dp)) {
                     AsyncImage(
@@ -202,7 +215,7 @@ fun DetailScreen(
             items(episodes, key = { it.number }) { ep ->
                 EpisodeRow(
                     ep,
-                    onDownload = { vm.download(ep.number) },
+                    onDownload = { vm.download(ep.number) { onSniff(vm.norm, ep.number) } },
                     onPlay = { ep.download?.let { onPlay(it.id) } },
                     onToggleWatched = { vm.setWatched(ep.number, !ep.watched) },
                     onSniff = { onSniff(vm.norm, ep.number) },
@@ -334,41 +347,15 @@ private fun FollowCard(f: FollowEntity?, onToggle: (Boolean) -> Unit, onSave: (F
                 Switch(checked = f != null, onCheckedChange = onToggle)
             }
             if (f != null) {
-                Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                    FilterChip(f.mode == FollowMode.ALERT, { onSave(f.copy(mode = FollowMode.ALERT)) }, label = { Text("Solo alerta") })
-                    FilterChip(f.mode == FollowMode.AUTO, { onSave(f.copy(mode = FollowMode.AUTO)) }, label = { Text("Alerta + descarga") })
-                }
-                Text("Revisar en estos días (vacío = revisión periódica cada pocas horas)", style = MaterialTheme.typography.bodySmall)
-                Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
-                    DAY_LABELS.forEachIndexed { i, l ->
-                        val on = f.daysMask and (1 shl i) != 0
-                        Box(
-                            Modifier.size(38.dp).clip(CircleShape)
-                                .background(if (on) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.surfaceVariant)
-                                .clickable { onSave(f.copy(daysMask = f.daysMask xor (1 shl i))) },
-                            contentAlignment = Alignment.Center,
-                        ) {
-                            Text(
-                                l, style = MaterialTheme.typography.labelLarge,
-                                color = if (on) MaterialTheme.colorScheme.onPrimary else MaterialTheme.colorScheme.onSurfaceVariant,
-                            )
-                        }
-                    }
-                }
-                Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(12.dp)) {
-                    OutlinedButton(onClick = { showTimePicker(ctx, f.hour, f.minute) { h, m -> onSave(f.copy(hour = h, minute = m)) } }) {
-                        Text("Hora: ${two(f.hour)}:${two(f.minute)}")
-                    }
-                    Text("Solo con WiFi", style = MaterialTheme.typography.bodySmall)
-                }
-                Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                    Text("Si no aparece, reintentar cada", style = MaterialTheme.typography.bodySmall)
-                    StepperChip("${f.retryEveryMin} min", { onSave(f.copy(retryEveryMin = (f.retryEveryMin - 10).coerceAtLeast(10))) }, { onSave(f.copy(retryEveryMin = (f.retryEveryMin + 10).coerceAtMost(180))) })
-                }
-                Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                    Text("durante", style = MaterialTheme.typography.bodySmall)
-                    StepperChip("${f.retryHours} h", { onSave(f.copy(retryHours = (f.retryHours - 1).coerceAtLeast(0))) }, { onSave(f.copy(retryHours = (f.retryHours + 1).coerceAtMost(24))) })
-                }
+                val names = listOf("Lun", "Mar", "Mié", "Jue", "Vie", "Sáb", "Dom")
+                val days = names.filterIndexed { i, _ -> f.daysMask and (1 shl i) != 0 }
+                Text(
+                    if (days.isEmpty()) "Los días de aviso se calculan automáticamente según los últimos capítulos."
+                    else "Se revisa los días: ${days.joinToString(", ")} a las ${f.hour % 12}:${two(f.minute)} " +
+                        (if (f.hour >= 12) "p. m." else "a. m.") + ". Si no aparece, reintenta cada ${f.retryEveryMin} min durante ${f.retryHours} h.",
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                )
             }
         }
     }

@@ -85,7 +85,7 @@ class DownloadManager @Inject constructor(
         if (jobs.containsKey(e.id)) return
         val job = scope.launch {
             try {
-                dao.setStatus(e.id, Dl.RESOLVING)
+                dao.setStatus(e.id, if (e.urlsJson.contains("\"_media\"")) Dl.DOWNLOADING else Dl.RESOLVING)
                 val uri = engine.run(
                     e, quality,
                     setStatus = { dao.setStatus(e.id, it) },

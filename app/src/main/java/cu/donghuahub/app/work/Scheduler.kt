@@ -39,6 +39,7 @@ class Scheduler @Inject constructor(
     @ApplicationContext private val ctx: Context,
     private val prefs: Prefs,
     private val followDao: FollowDao,
+    private val episodeDao: cu.donghuahub.app.data.EpisodeDao,
 ) {
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.Default)
     private val alarms get() = ctx.getSystemService(AlarmManager::class.java)
@@ -47,8 +48,10 @@ class Scheduler @Inject constructor(
 
     // ---------- WorkManager ----------
 
+    // Revisar si hay capítulos nuevos solo lee páginas web (consume muy poco): no exige WiFi.
+    @Suppress("UNUSED_PARAMETER")
     private fun constraints(wifiOnly: Boolean) = Constraints.Builder()
-        .setRequiredNetworkType(if (wifiOnly) NetworkType.UNMETERED else NetworkType.CONNECTED)
+        .setRequiredNetworkType(NetworkType.CONNECTED)
         .setRequiresBatteryNotLow(true)
         .build()
 
@@ -118,12 +121,36 @@ class Scheduler @Inject constructor(
         return null
     }
 
+    /**
+     * Calcula automáticamente cuándo avisar: los días de la semana en que salieron los 3 últimos
+     * capítulos (si no hay fechas: sábado a martes), a las 9 p. m., con reintentos cada 30 min durante 2 h.
+     */
+    suspend fun plan(stale: FollowEntity): FollowEntity? {
+        val f = followDao.get(stale.norm) ?: return null // ya no la sigues (y evita pisar datos recientes)
+        val eps = episodeDao.byNorm(f.norm).filter { !it.limited && it.dateMillis > 0 }
+            .groupBy { it.number }.map { (n, l) -> n to l.maxOf { it.dateMillis } }
+            .sortedByDescending { it.first }.take(3)
+        var mask = 0
+        for ((_, t) in eps) {
+            val c = Calendar.getInstance().apply { timeInMillis = t }
+            mask = mask or (1 shl ((c.get(Calendar.DAY_OF_WEEK) + 5) % 7)) // 0 = lunes … 6 = domingo
+        }
+        if (mask == 0) mask = (1 shl 5) or (1 shl 6) or 1 or (1 shl 1) // sáb, dom, lun, mar
+        val p = f.copy(daysMask = mask, hour = 21, minute = 0, retryEveryMin = 30, retryHours = 2, mode = "ALERT")
+        if (p != f) followDao.upsert(p)
+        return p
+    }
+
     /** Programa (o reprograma) la alarma de una serie seguida. */
     fun schedule(f: FollowEntity) {
-        cancel(f.norm)
-        val at = nextTrigger(f) ?: return
-        val windowEnd = at + f.retryHours * 3_600_000L
-        setAlarm(at, pending(f.norm, windowEnd))
+        scope.launch {
+            cancel(f.norm)
+            if (!prefs.current().notifyNew) return@launch
+            val p = plan(f) ?: return@launch
+            val at = nextTrigger(p) ?: return@launch
+            val windowEnd = at + p.retryHours * 3_600_000L
+            setAlarm(at, pending(p.norm, windowEnd))
+        }
     }
 
     /** Reintento dentro de la ventana de espera. */
@@ -133,6 +160,9 @@ class Scheduler @Inject constructor(
 
     /** Tras reiniciar el teléfono, actualizar la app o cambiar la hora. */
     fun rescheduleAll() {
-        scope.launch { followDao.allOnce().forEach { schedule(it) } }
+        scope.launch {
+            val on = prefs.current().notifyNew
+            followDao.allOnce().forEach { if (on) schedule(it) else cancel(it.norm) }
+        }
     }
 }
